@@ -4,7 +4,7 @@
 #   1) Push a v* tag: build and publish a Release (stable tag = stable; prerelease tag = beta).
 #   2) workflow_dispatch: choose the channel, flavors, and whether to publish.
 #
-# Required repository secrets (Settings → Secrets and variables → Actions):
+# Repository secrets (required for tag builds and publishing):
 #   ANDROID_KEYSTORE_BASE64   Base64 of this repository maintainer's keystore (never upstream's)
 #   ANDROID_STORE_PASSWORD    Keystore password
 #   ANDROID_KEY_ALIAS         Key alias
@@ -89,31 +89,53 @@ jobs:
           python3 -m pip install --quiet --upgrade cmake ninja
           cmake --version | head -1
 
-      - name: Decode this repository's signing key
+      - name: Configure signing key
+        id: sign
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-        run: |
-          if [ -z "$KEYSTORE_B64" ]; then
-            echo "::error::ANDROID_KEYSTORE_BASE64 is missing (see docs/ci-release.md)"
-            exit 1
-          fi
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/fork.keystore"
-          ls -l "$RUNNER_TEMP/fork.keystore"
-
-      - name: Configure signing properties
-        env:
           STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          REQUIRE_SIGNING: ${{ github.event_name == 'push' || inputs.publish }}
         run: |
+          set -euo pipefail
+          if [ -z "$KEYSTORE_B64" ] && [ -z "$STORE_PASS" ] && \
+             [ -z "$KEY_ALIAS" ] && [ -z "$KEY_PASS" ]; then
+            if [ "$REQUIRE_SIGNING" = "true" ]; then
+              echo "::error::Signing secrets are required for tag builds and published releases (see docs/ci-release.md)"
+              exit 1
+            fi
+            echo "::warning::No signing secrets configured; using debug signing for this unpublished build only"
+            echo "signed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$STORE_PASS" ] || \
+             [ -z "$KEY_ALIAS" ] || [ -z "$KEY_PASS" ]; then
+            echo "::error::Signing secrets are incomplete; configure all four secrets listed in docs/ci-release.md"
+            exit 1
+          fi
+          printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/fork.keystore"
+          if [ ! -s "$RUNNER_TEMP/fork.keystore" ]; then
+            echo "::error::ANDROID_KEYSTORE_BASE64 decoded to an empty file"
+            exit 1
+          fi
+          keytool -list -keystore "$RUNNER_TEMP/fork.keystore" \
+            -storepass "$STORE_PASS" -alias "$KEY_ALIAS" >/dev/null
           {
             echo "androidStoreFile=$RUNNER_TEMP/fork.keystore"
             printf 'androidStorePassword=%s\n' "$STORE_PASS"
             printf 'androidKeyAlias=%s\n' "$KEY_ALIAS"
             printf 'androidKeyPassword=%s\n' "$KEY_PASS"
           } >> gradle.properties
-          sed -i 's/^\(androidStorePassword=\).*/\1***/' /dev/null 2>/dev/null || true
-          grep -c '^androidStoreFile=' gradle.properties
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Write build summary
+        run: |
+          if [ "${{ steps.sign.outputs.signed }}" = "true" ]; then
+            echo "Signing: repository-maintainer key" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Signing: debug key (unpublished self-test only; do not distribute)" >> "$GITHUB_STEP_SUMMARY"
+          fi
 
       - name: Resolve release channel
         id: meta

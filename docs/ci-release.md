@@ -14,9 +14,13 @@ tasks without uploading build artifacts, PHP syntax, Python tool syntax, and wor
 | Push tag `v*` | Build automatically + create a Release; tag containing `-` (e.g. `v3.5.5-beta.240`) → pre-release; plain version tag (`v3.5.5`) → stable |
 | Manual `workflow_dispatch` | Specify `channel` / `flavors` / whether to publish / release tag |
 
-## Required repository secrets
+## Repository signing secrets
 
 Location: repository Settings → Secrets and variables → Actions → Repository secrets.
+All four secrets are required for tag-triggered builds and any run that publishes a GitHub Release.
+Manual builds with publishing disabled may omit all four secrets; those builds use debug signing and
+are for self-testing only. Do not distribute those APKs. If any signing secret is set, all four must
+be configured.
 
 | Secret | Contents |
 |---|---|
