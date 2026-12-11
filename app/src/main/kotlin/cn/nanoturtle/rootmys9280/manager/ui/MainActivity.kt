@@ -8,7 +8,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import cn.nanoturtle.rootmys9280.manager.data.repository.LaunchShortcut
 import cn.nanoturtle.rootmys9280.manager.di.ServiceLocator
-import cn.nanoturtle.rootmys9280.manager.rootmy.AdbPairingFlow
 import cn.nanoturtle.rootmys9280.manager.rootmy.UpdateChecker
 import cn.nanoturtle.rootmys9280.manager.ui.navigation.DeepLink
 import cn.nanoturtle.rootmys9280.manager.ui.screens.splash.SplashGate
@@ -69,10 +68,6 @@ class MainActivity : ComponentActivity() {
         // platform keeps answering with the intent this activity was *created* with, so a rotation
         // offers a destination the reader may have left behind hours ago.
         DeepLink.offerFromCreate(intent)
-        // Wireless-debugging notification pairing: RemoteInput results arrive with the Intent
-        // through ClipData. Forward them from both onCreate and onNewIntent to cover cold starts
-        // and cases where the process is already alive.
-        AdbPairingFlow.handleIntent(this, intent)
 
         setContent { LocalizedContent { VectorTheme { SplashGate { VectorApp() } } } }
     }
@@ -101,7 +96,6 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         DeepLink.offerFromNewIntent(intent)
-        AdbPairingFlow.handleIntent(this, intent)
     }
 
     /**

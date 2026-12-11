@@ -2,6 +2,11 @@
 
 `.github/workflows/release.yml` builds signed APKs by series and can optionally create a GitHub Release.
 
+## CI
+
+`.github/workflows/ci.yml` runs on pull requests, pushes to `main`, and manual dispatch. It checks Gradle
+tasks without uploading build artifacts, PHP syntax, Python tool syntax, and workflow YAML syntax.
+
 ## Triggers
 
 | Trigger | Behavior |

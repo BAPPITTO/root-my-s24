@@ -14,7 +14,6 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.RemoteInput
 import cn.nanoturtle.rootmys9280.manager.R
-import cn.nanoturtle.rootmys9280.manager.ui.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -25,12 +24,11 @@ import kotlinx.coroutines.launch
  * Wireless-debugging notification pairing: show notification -> enter pairing code ->
  * pair automatically -> connect automatically.
  *
- * Interaction flow (same as Shizuku, but this parasitic architecture receives RemoteInput in
- * an Activity rather than a Service):
+ * Interaction flow:
  * 1. User taps "Pair via notification" on the authorization card.
  * 2. Search mDNS for `_adb-tls-pairing._tcp` (the local pairing port) and show a "Searching" notification.
  * 3. Port found -> update the notification with a RemoteInput action (enter the 6-digit pairing code).
- * 4. User enters the code -> PendingIntent sends it to MainActivity -> this flow handles it and pairs.
+ * 4. User enters the code -> PendingIntent sends it to a private foreground service -> this flow pairs.
  * 5. Pairing succeeds -> discover the connect port via mDNS and connect automatically (39xxx).
  * 6. Show a result notification (success/failure).
  *
@@ -164,14 +162,13 @@ object AdbPairingFlow {
     }
 
     /**
-     * Called by MainActivity when it receives RemoteInput results.
-     * After the user enters a pairing code in the notification, the system sends the result to
-     * MainActivity through a PendingIntent; MainActivity reads it and forwards it here.
+     * Called by the private foreground service after it receives RemoteInput results.
      */
     fun onPairCodeReceived(context: Context, code: String, port: Int) {
         val normalizedCode = code.filter { it in '0'..'9' }
         if (normalizedCode.length != 6) {
             diag("Pairing cancelled: code must be 6 digits (received ${code.length} characters)")
+            stopSearch(context)
             notifyResult(context, false, "pairing code must be 6 digits")
             return
         }
@@ -301,9 +298,9 @@ object AdbPairingFlow {
 
     private fun notifySearching(context: Context) {
         try {
-            val stopIntent = Intent(context, MainActivity::class.java)
+            val stopIntent = Intent(context, PairingStopReceiver::class.java)
                 .setAction(ACTION_STOP_SEARCH)
-            val stopPi = PendingIntent.getActivity(
+            val stopPi = PendingIntent.getBroadcast(
                 context, STOP_REQUEST, stopIntent,
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S)
                     PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -468,24 +465,18 @@ object AdbPairingFlow {
 
     fun isSearching(): Boolean = searching
     fun isPaired(): Boolean = paired
-    fun getActionPairReply(): String = ACTION_PAIR_REPLY
     fun getActionStopSearch(): String = ACTION_STOP_SEARCH
-    fun getExtraPort(): String = EXTRA_PORT
-    fun getRemoteInputKey(): String = KEY_REMOTE_INPUT
 
-    /** Handle an Intent passed by MainActivity; called from MainActivity's onCreate/onNewIntent. */
+    /** Handle the RemoteInput Intent delivered to the private pairing service. */
     fun handleIntent(context: Context, intent: Intent?) {
         if (intent == null) return
-        when (intent.action) {
-            ACTION_PAIR_REPLY -> {
-                val results = RemoteInput.getResultsFromIntent(intent)
-                val code = results?.getCharSequence(KEY_REMOTE_INPUT)?.toString()
-                if (!code.isNullOrBlank()) {
-                    val port = intent.getIntExtra(EXTRA_PORT, -1)
-                    onPairCodeReceived(context, code, port)
-                }
+        if (intent.action == ACTION_PAIR_REPLY) {
+            val results = RemoteInput.getResultsFromIntent(intent)
+            val code = results?.getCharSequence(KEY_REMOTE_INPUT)?.toString()
+            if (!code.isNullOrBlank()) {
+                val port = intent.getIntExtra(EXTRA_PORT, -1)
+                onPairCodeReceived(context, code, port)
             }
-            ACTION_STOP_SEARCH -> stopSearch(context)
         }
     }
 }

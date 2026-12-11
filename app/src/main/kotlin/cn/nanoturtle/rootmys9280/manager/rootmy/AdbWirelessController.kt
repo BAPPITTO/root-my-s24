@@ -1,7 +1,12 @@
 package cn.nanoturtle.rootmys9280.manager.rootmy
 
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import java.io.DataInputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
@@ -11,6 +16,7 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
+import java.util.UUID
 import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
 
@@ -495,13 +501,42 @@ object AdbWirelessController : ShellExecutor {
     }
 
     private fun writePrivateAtomically(target: File, bytes: ByteArray) {
-        val temp = File(target.parentFile, "${target.name}.tmp")
-        temp.writeBytes(bytes)
-        runCatching { temp.setReadable(false, false); temp.setReadable(true, true) }
-        runCatching { temp.setWritable(false, false); temp.setWritable(true, true) }
-        if (temp.renameTo(target).not()) {
-            target.writeBytes(bytes)
-            temp.delete()
+        val parent = target.parentFile ?: throw IOException("ADB key has no parent directory")
+        if (!parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
+            throw IOException("Could not create ADB key directory: ${parent.path}")
+        }
+
+        var temp: File? = null
+        try {
+            var descriptor: java.io.FileDescriptor? = null
+            for (attempt in 1..10) {
+                val candidate = File(parent, "${target.name}.$attempt.${UUID.randomUUID()}.tmp")
+                try {
+                    descriptor = Os.open(
+                        candidate.absolutePath,
+                        OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL,
+                        OsConstants.S_IRUSR or OsConstants.S_IWUSR,
+                    )
+                    temp = candidate
+                    break
+                } catch (e: ErrnoException) {
+                    if (e.errno != OsConstants.EEXIST) {
+                        throw IOException("Could not create ADB key staging file", e)
+                    }
+                }
+            }
+            val stagingFile = temp ?: throw IOException("Could not allocate ADB key staging file")
+            val stagingDescriptor = descriptor
+                ?: throw IOException("Could not open ADB key staging file")
+            FileOutputStream(stagingDescriptor).use { output ->
+                output.write(bytes)
+                output.fd.sync()
+            }
+            Os.rename(stagingFile.absolutePath, target.absolutePath)
+        } catch (e: ErrnoException) {
+            throw IOException("Could not atomically write ADB key: ${target.path}", e)
+        } finally {
+            temp?.delete()
         }
     }
 

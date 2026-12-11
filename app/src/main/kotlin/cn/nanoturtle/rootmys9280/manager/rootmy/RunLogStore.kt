@@ -80,7 +80,13 @@ object RunLogStore {
                 .distinctBy { f -> f.name.substringAfterLast('_').removeSuffix(".log") }
                 .mapNotNull { f ->
                     val outcome = f.useLines { lines ->
-                        lines.firstOrNull { it.startsWith("# Outcome: ") }?.removePrefix("# Outcome: ")
+                        lines.firstNotNullOfOrNull { line ->
+                            when {
+                                line.startsWith("# Outcome: ") -> line.removePrefix("# Outcome: ")
+                                line.startsWith("# \u7ed3\u679c: ") -> line.removePrefix("# \u7ed3\u679c: ")
+                                else -> null
+                            }
+                        }
                     } ?: "?"
                     Entry(f.name.substringAfterLast('_').removeSuffix(".log"), f.lastModified(), outcome, f)
                 }

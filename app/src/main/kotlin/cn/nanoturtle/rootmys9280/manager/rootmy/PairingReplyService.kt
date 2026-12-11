@@ -45,7 +45,7 @@ class PairingReplyService : Service() {
             startForeground(AdbPairingFlow.FOREGROUND_ID, AdbPairingFlow.foregroundNotification(this))
         }.onFailure { Log.w(TAG, "startForeground failed", it) }
 
-        // Forward as in MainActivity: parse the RemoteInput result -> perform pairing.
+        // Parse the RemoteInput result and perform pairing inside this private service.
         AdbPairingFlow.handleIntent(this, intent)
 
         // Pairing runs in an asynchronous coroutine (SPAKE2 + TLS handshake usually takes seconds).

@@ -275,7 +275,7 @@ function forum_username_error(string $name): string
         return 'Username cannot consist of digits only';
     }
     // Reserved names prevent obvious impersonation; the site owner's NanoTurtle account is not included.
-    if (preg_match('/^(admin|administrator|root|system|moderator|official)$/iu', $name)) {
+    if (preg_match('/^(admin|administrator|root|\x{7BA1}\x{7406}\x{5458}|\x{5B98}\x{65B9}|system|moderator|official)$/iu', $name)) {
         return 'That username is reserved';
     }
     return '';

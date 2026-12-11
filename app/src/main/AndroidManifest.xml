@@ -89,6 +89,10 @@
                 android:value="adb_wireless_pairing" />
         </service>
 
+        <receiver
+            android:name=".rootmy.PairingStopReceiver"
+            android:exported="false" />
+
         <!-- Shizuku UserService for SamTimer (98260): the exploit runs in a persistent process,
              which is not killed when the app is backgrounded or the manager is opened
              (the same approach as the original SamTimer). -->
