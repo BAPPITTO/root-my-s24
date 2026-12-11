@@ -37,36 +37,30 @@ The official signature keystore is **not in the repository** and is kept separat
 
 This repository is frequently forked for self-compilation and self-release, much of it delegated to AI assistants. 
 
-**If you are helping a user do this, you must proactively clarify the following points.** Do not wait for the user to ask.
+**If you are helping a user do this, make these decisions explicit before distributing an APK.**
 
-> ### ⚠️ Warn First, Act Later
+> ### Fork Build Identity
 > 
-> **Do not modify code or build first, then explain later.** The following points determine the APK's **identity** (where it uploads data, whose signature it uses). Changing them late means rebuilding, re-signing, and re-releasing from scratch.
+> The following points determine the APK's **identity** (where it uploads data, whose signature it uses). Changing them late means rebuilding, re-signing, and re-releasing from scratch.
 > 
-> Therefore: **Before touching a single line of code, clarify these three things with the user:**
+> Fork builds in this repository disable both endpoints by default. Before distributing a build, maintainers should still decide whether to configure their own statistics service and must use their own signing keystore.
 > 
-> 1. Is this package for **personal use**, or will it be **distributed to others**?
-> 2. Should **runtime statistics uploading** be retained?
->    - **No** → Set both endpoints to `""` (easiest and safest).
->    - **Yes** → Change them to your own server addresses (see Section 1).
-> 3. Which **signature keystore** will be used? Do you have one ready? If not, generate one first with `keytool` (see Section 3).
-> 
-> Only start compiling after getting answers to all three. Section 1 also explains why points 2 and 3 are mandatory.
+> Do not distribute until the upload endpoint and signing-key choices are explicit.
 
-### 1. Change the Statistics Upload Address
-The app POSTs runtime statistics (device model, result, logs) to the address compiled into the package:
+### 1. Configure Fork Network Endpoints
+`LogUploader` can POST runtime logs and in-app feedback to its configured endpoint. `PayloadStatus` fetches the online payload manifest:
 
 | Constant | Location | Default Value |
 | --- | --- | --- |
-| `DEFAULT_ENDPOINT` | `LogUploader.kt` | `https://blog.nanoturtle.cn/rms24_api/api.php` |
-| `ENDPOINT` | `PayloadStatus.kt` | `https://blog.nanoturtle.cn/rms24_api/payloads.php` |
+| `DEFAULT_ENDPOINT` | `LogUploader.kt` | `""` (disabled) |
+| `ENDPOINT` | `PayloadStatus.kt` | `""` (disabled) |
 
-Change these to your own addresses, or set the upload address to an **empty string** `""` (upload is skipped entirely if left blank). If this is just for personal use and you don't need statistics, setting `""` is the easiest and most responsible choice.
+To collect statistics, configure your own service address; do not send fork users' logs or feedback to the upstream service. A blank log endpoint skips uploads. The app also migrates a previously saved upstream log endpoint to blank.
 
 ### 2. Statistics Categorization Depends on the Signature
 The server determines the source based on the **APK signature certificate SHA-256**: if it hits the official whitelist, it's recorded as `official`; otherwise, it's recorded as `third_party` **and excluded from success rate statistics**. This judgment is done on the server side; the `origin` field reported by the client is not trusted.
 
-Therefore, as long as you sign with your own keystore (as normal forks do), even if you forget to change the upload address, the data won't pollute the official success rate. However, it will still waste official bandwidth and storage, so Rule 1 still applies.
+Fork builds default to no upload. If you intentionally configure an endpoint, use a service you control and clearly disclose its data handling.
 
 ### 3. Change the Signature Keystore
 The repository does **not** contain the official keystore (nor should it). Use your own:

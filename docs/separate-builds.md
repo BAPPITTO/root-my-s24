@@ -68,9 +68,10 @@ export JAVA_HOME=/usr/lib/jvm/java-21-openjdk
           :app:assembleFoldRelease :app:assembleExpRelease -Prms24Channel=beta
 
 # One-command release: build → verify version/suffix/signature → multiple assets in one GitHub release
-#                      → upload APKs and latest.json to the server's dl/
+#                      → upload to a server only when explicitly configured
 python3 tools/release_flavors.py --channel beta --dry-run   # build + verify + generate manifest only
-python3 tools/release_flavors.py --channel beta             # publish
+python3 tools/release_flavors.py --channel beta             # publish to this fork's GitHub release
+python3 tools/release_flavors.py --channel beta --publish-server # opt in to your configured server
 ```
 
 Artifact naming:

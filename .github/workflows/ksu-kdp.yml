@@ -1,10 +1,10 @@
-# 构建 KernelSU 3.3.1 + Samsung KDP/RKP/DEFEX 补丁的 LKM 与 ksud（实验）
+# Build the KernelSU 3.3.1 LKM and ksud with Samsung KDP/RKP/DEFEX patches (experimental).
 #
-# 目的：给「需要 module stage / 软重启不真重启」的机型一个 3.3.x 驱动选项。
-# 补丁来源：tools/ksu-kdp/patches（0001 KDP 兼容层，0002 module-effective soft reboot），
-# 出处见 tools/ksu-kdp/README.md 与 THIRD_PARTY_NOTICES。
+# Purpose: provide a 3.3.x driver option for devices that need module staging or module-effective soft reboot.
+# Patch sources: tools/ksu-kdp/patches (0001 KDP compatibility layer, 0002 module-effective soft reboot).
+# See tools/ksu-kdp/README.md and THIRD_PARTY_NOTICES for attribution.
 #
-# 用法：workflow_dispatch 选 target（默认全部），产物为 Actions Artifact：
+# Run with workflow_dispatch to select targets (all by default). Artifacts:
 #   lkm-<target> / ksud-<target>
 name: ksu-kdp
 
@@ -12,7 +12,7 @@ on:
   workflow_dispatch:
     inputs:
       targets:
-        description: '要构建的目标（逗号分隔：dzj3,ezj1,ezif）'
+        description: 'Comma-separated targets to build (dzj3,ezj1,ezif)'
         default: 'dzj3,ezj1,ezif'
 
 permissions:
@@ -41,7 +41,7 @@ jobs:
             rel: 6.1.162-android14-11-34343818-abS9280ZHU6EZIF
     steps:
       - uses: actions/checkout@v4
-      - name: 拉取 KernelSU v3.3.1 并打补丁
+      - name: Clone KernelSU v3.3.1 and apply patches
         run: |
           set -euo pipefail
           git clone --quiet --branch v3.3.1 https://github.com/tiann/KernelSU.git KernelSU
@@ -49,7 +49,7 @@ jobs:
           for p in ../tools/ksu-kdp/patches/*.patch; do
             echo "applying $p"; git apply "$p"
           done
-      - name: 编译 LKM（vermagic = ${{ matrix.rel }}）
+      - name: Build LKM (vermagic = ${{ matrix.rel }})
         run: |
           set -euo pipefail
           cd KernelSU/kernel
@@ -62,8 +62,8 @@ jobs:
           llvm-strip -d kernelsu.ko
           strings kernelsu.ko > /tmp/vm.txt || true
           grep -m1 vermagic /tmp/vm.txt || true
-          # 补 module_layout 的 __versions CRC：Samsung 内核开了 modversions，
-          # 用 GKI 默认 CRC 会被拒（disagrees about version of symbol module_layout）。
+          # Patch the module_layout __versions CRC: Samsung kernels enable modversions,
+          # so the GKI default CRC is rejected as a symbol-version mismatch.
           python3 - 0xea759d7f kernelsu.ko <<'PY'
           import struct, sys
           crc=int(sys.argv[1],16); dst=sys.argv[2]
@@ -102,7 +102,7 @@ jobs:
           - name: ezif
     steps:
       - uses: actions/checkout@v4
-      - name: 拉取 KernelSU v3.3.1 并打补丁
+      - name: Clone KernelSU v3.3.1 and apply patches
         run: |
           set -euo pipefail
           git clone --quiet --branch v3.3.1 https://github.com/tiann/KernelSU.git KernelSU
@@ -114,7 +114,7 @@ jobs:
         with:
           name: lkm-${{ matrix.name }}
           path: lkm
-      - name: 内嵌 LKM 到 ksud 资源目录
+      - name: Add the LKM to the ksud resource directory
         run: |
           set -euo pipefail
           mkdir -p KernelSU/userspace/ksud/bin/aarch64
@@ -128,7 +128,7 @@ jobs:
         id: ndk
         with:
           ndk-version: r29
-      - name: 编译 ksud
+      - name: Build ksud
         env:
           ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
         run: |

@@ -1,14 +1,14 @@
-# RootMyS24 发布流水线：签名构建分系列 APK → 产物归档 → （可选）GitHub Release
+# RootMyS24 release pipeline: sign flavor APKs, archive artifacts, and optionally publish a GitHub Release.
 #
-# 触发：
-#   1) push tag v*        → 自动构建 + 发布 Release（正式 tag 用 stable，预发布 tag 用 beta）
-#   2) workflow_dispatch  → 手动指定渠道/flavor/是否发布
+# Triggers:
+#   1) Push a v* tag: build and publish a Release (stable tag = stable; prerelease tag = beta).
+#   2) workflow_dispatch: choose the channel, flavors, and whether to publish.
 #
-# 必需的仓库 Secrets（Settings → Secrets and variables → Actions）：
-#   ANDROID_KEYSTORE_BASE64   s9280.keystore 的 base64
-#   ANDROID_STORE_PASSWORD    密钥库密码
-#   ANDROID_KEY_ALIAS         密钥别名
-#   ANDROID_KEY_PASSWORD      密钥密码
+# Required repository secrets (Settings → Secrets and variables → Actions):
+#   ANDROID_KEYSTORE_BASE64   Base64 of this repository maintainer's keystore (never upstream's)
+#   ANDROID_STORE_PASSWORD    Keystore password
+#   ANDROID_KEY_ALIAS         Key alias
+#   ANDROID_KEY_PASSWORD      Key password
 name: release
 
 on:
@@ -18,19 +18,19 @@ on:
   workflow_dispatch:
     inputs:
       channel:
-        description: '发布渠道（beta=预发布，stable=正式）'
+        description: 'Release channel (beta=prerelease, stable=stable)'
         type: choice
         options: [alpha, beta, stable]
         default: beta
       flavors:
-        description: '要构建的 flavor（逗号分隔）'
+        description: 'Comma-separated flavors to build'
         default: 'all,s24,fold,exp'
       publish:
-        description: '是否创建 GitHub Release'
+        description: 'Create a GitHub Release'
         type: boolean
         default: false
       tag:
-        description: '发布 tag（publish=true 时必填，如 v3.5.5）'
+        description: 'Release tag (required when publish=true, e.g. v3.5.5)'
         default: ''
 
 permissions:
@@ -45,13 +45,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 120
     steps:
-      - name: Checkout（含 tags 与完整历史；versionCode = 提交数）
+      - name: Checkout full history and tags
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: 补齐 origin/main 引用（versionCode 取自 git rev-list --count origin/main）
+      - name: Fetch origin/main for versionCode
         run: |
           git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main || true
           git rev-list --count refs/remotes/origin/main || true
@@ -62,10 +62,9 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: 定位 runner 预装的 Android SDK
+      - name: Locate the runner's preinstalled Android SDK
         run: |
-          # ubuntu-latest 镜像已带 SDK；android-actions/setup-android@v3 在新镜像上
-          # 会因 "Failed to find package 'tools'" 失败，因此直接使用预装 SDK。
+          # ubuntu-latest includes the SDK; setup-android can fail to find the legacy "tools" package.
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
           echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
@@ -75,7 +74,7 @@ jobs:
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
           ls "$SDK" | head
 
-      - name: 安装 Android SDK 组件
+      - name: Install Android SDK components
         run: |
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager --install \
@@ -83,32 +82,32 @@ jobs:
             "platforms;android-37.0" \
             "build-tools;37.0.0" \
             "ndk;29.0.14206865" || {
-              echo "::warning::platforms;android-37.0 或 cmake 包名不匹配，尝试回退 android-37"
+              echo "::warning::platforms;android-37.0 or CMake package unavailable; falling back to android-37"
               sdkmanager --install "platforms;android-37" "build-tools;37.0.0" "ndk;29.0.14206865"
             }
-          # 工程要求 CMake >= 3.29.8；用 pip 装较新的 cmake/ninja（AGP 会从 PATH 找到）
+          # Install recent CMake and Ninja; AGP locates them on PATH.
           python3 -m pip install --quiet --upgrade cmake ninja
           cmake --version | head -1
 
-      - name: 解码签名密钥
+      - name: Decode this repository's signing key
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           if [ -z "$KEYSTORE_B64" ]; then
-            echo "::error::缺少 ANDROID_KEYSTORE_BASE64 secret（见 docs/ci-release.md）"
+            echo "::error::ANDROID_KEYSTORE_BASE64 is missing (see docs/ci-release.md)"
             exit 1
           fi
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/s9280.keystore"
-          ls -l "$RUNNER_TEMP/s9280.keystore"
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/fork.keystore"
+          ls -l "$RUNNER_TEMP/fork.keystore"
 
-      - name: 注入签名属性
+      - name: Configure signing properties
         env:
           STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
           KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           {
-            echo "androidStoreFile=$RUNNER_TEMP/s9280.keystore"
+            echo "androidStoreFile=$RUNNER_TEMP/fork.keystore"
             printf 'androidStorePassword=%s\n' "$STORE_PASS"
             printf 'androidKeyAlias=%s\n' "$KEY_ALIAS"
             printf 'androidKeyPassword=%s\n' "$KEY_PASS"
@@ -116,15 +115,15 @@ jobs:
           sed -i 's/^\(androidStorePassword=\).*/\1***/' /dev/null 2>/dev/null || true
           grep -c '^androidStoreFile=' gradle.properties
 
-      - name: 解析渠道
+      - name: Resolve release channel
         id: meta
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             CHANNEL="${{ inputs.channel }}"
             FLAVORS="${{ inputs.flavors }}"
           else
-            # tag：含 '-' 视为预发布 → beta；裸版本号 → stable
-            # tag：含 alpha → alpha；其它含 "-" → beta；裸版本号 → stable
+            # A tag containing "alpha" selects alpha; another hyphenated tag selects beta;
+            # a plain version tag selects stable.
             if echo "${GITHUB_REF_NAME}" | grep -qi "alpha"; then
               CHANNEL=alpha
             elif echo "${GITHUB_REF_NAME}" | grep -q "-"; then
@@ -136,9 +135,9 @@ jobs:
           fi
           echo "channel=$CHANNEL" >> "$GITHUB_OUTPUT"
           echo "flavors=$FLAVORS" >> "$GITHUB_OUTPUT"
-          echo "渠道=$CHANNEL flavors=$FLAVORS"
+          echo "channel=$CHANNEL flavors=$FLAVORS"
 
-      - name: 构建分系列 APK
+      - name: Build APKs by flavor
         run: |
           set -euo pipefail
           CHANNEL="${{ steps.meta.outputs.channel }}"
@@ -152,7 +151,7 @@ jobs:
           echo "gradle tasks: ${TASKS[*]}"
           ./gradlew "${TASKS[@]}" -Prms24Channel="$CHANNEL" --no-daemon --console=plain
 
-      - name: 收集 / 重命名 / 校验签名
+      - name: Collect, rename, and verify APKs
         run: |
           set -euo pipefail
           mkdir -p dist
@@ -164,11 +163,11 @@ jobs:
             f="$(echo "$f" | tr -d ' ')"
             [ -z "$f" ] && continue
             APK="app/build/outputs/apk/$f/release/app-$f-release.apk"
-            [ -f "$APK" ] || { echo "::error::缺少产物 $APK"; exit 1; }
+            [ -f "$APK" ] || { echo "::error::Missing artifact: $APK"; exit 1; }
             BADGING="$("$AAPT" dump badging "$APK" | head -1)"
             CODE="$(echo "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
             VER="$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
-            # versionName 已经带 flavor 后缀（-s24 等）时不要重复追加
+            # Do not append the flavor twice if versionName already includes it.
             SUFFIX=""
             if [ "$f" != "all" ]; then
               case "$VER" in *"-$f") ;; *) SUFFIX="-$f" ;; esac
@@ -180,14 +179,14 @@ jobs:
           done
           cat dist/SHA256SUMS.txt
 
-      - name: 上传构建产物
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: RootMyS24-${{ steps.meta.outputs.channel }}-${{ github.run_number }}
           path: dist/*
           retention-days: 14
 
-      - name: （可选）创建 GitHub Release
+      - name: Optionally create a GitHub Release
         if: github.event_name == 'push' || inputs.publish
         env:
           GH_TOKEN: ${{ github.token }}
@@ -197,13 +196,13 @@ jobs:
             TAG="${GITHUB_REF_NAME}"
           else
             TAG="${{ inputs.tag }}"
-            if [ -z "$TAG" ]; then echo "::error::publish=true 需要填写 tag"; exit 1; fi
+            if [ -z "$TAG" ]; then echo "::error::A tag is required when publish=true"; exit 1; fi
             git tag -f "$TAG"
             git push origin "refs/tags/$TAG" --force
           fi
           NOTES="docs/release-${TAG}.md"
           if [ -f "$NOTES" ]; then NOTES_ARGS=(--notes-file "$NOTES"); else NOTES_ARGS=(--generate-notes); fi
-          # alpha/beta 一律创建 prerelease；stable 才是正式发布
+          # Alpha and beta are prereleases; only stable is a regular release.
           CH="${{ steps.meta.outputs.channel }}"
           PRE=""
           if [ "$CH" != "stable" ]; then PRE="--prerelease"; fi

@@ -1,80 +1,80 @@
-name: ✅ 成功反馈 / Success report
-description: 在某个新固件/新机型上跑通了 / Root worked on a new firmware or device
-title: "Success: <机型> (<固件构建号>)"
+name: ✅ Success report
+description: Report a successful run on a device or firmware
+title: "Success: <device> (<firmware build>)"
 labels: ["success"]
 body:
   - type: markdown
     attributes:
       value: |
-        谢谢反馈！成功案例会被整理进 README 的「已实测成功」表，也会让同机型的用户少走弯路。
-        一个日志链接比一句"成功了"有用得多 🙂
+        Thank you for reporting a successful run. Verified results help other users with the same device.
+        Log uploads are disabled by default in this fork. Review any log before attaching it and remove personal information.
   - type: input
     id: device
     attributes:
-      label: 机型 / Device model
-      placeholder: 例如 SM-S9280 / SM-S921E
+      label: Device model
+      placeholder: e.g. SM-S9280 / SM-S921E
     validations:
       required: true
   - type: input
     id: firmware
     attributes:
-      label: 固件构建号 / Firmware build
-      placeholder: 例如 S9280ZHU6EZIF
+      label: Firmware build
+      placeholder: e.g. S9280ZHU6EZIF
     validations:
       required: true
   - type: input
     id: kernel
     attributes:
-      label: 内核版本 / Kernel version
-      placeholder: 例如 6.1.162-android14-11-34343818
+      label: Kernel version
+      placeholder: e.g. 6.1.162-android14-11-34343818
     validations:
       required: true
   - type: input
     id: app_version
     attributes:
-      label: RootMyS24 版本 / App version
-      placeholder: 例如 v3.6.2-s24 (build 269)
+      label: RootMyS24 version
+      placeholder: e.g. v3.6.2-s24 (build 269)
     validations:
       required: true
   - type: dropdown
     id: engine
     attributes:
-      label: 用的引擎 / Engine used
+      label: Engine used
       options:
         - GhostLock 43499
-        - 98260 UAF（SamTimer）
+        - 98260 UAF (SamTimer)
     validations:
       required: true
   - type: dropdown
     id: ksu_driver
     attributes:
-      label: KSU 驱动版本 / KernelSU driver
+      label: KernelSU driver
       options:
         - 3.2.5
-        - 3.3.0（实验 / experimental）
+        - 3.3.0 (experimental)
     validations:
       required: true
   - type: dropdown
     id: knox
     attributes:
-      label: KNOX 状态 / KNOX status
+      label: KNOX status
       options:
-        - 完好 warranty_bit=0
-        - 已熔断 warranty_bit=1
-        - 不确定 / Not sure
+        - Intact (warranty_bit=0)
+        - Tripped (warranty_bit=1)
+        - Not sure
     validations:
       required: true
   - type: input
     id: log_link
     attributes:
-      label: 运行日志链接 / Run-log link
-      placeholder: https://blog.nanoturtle.cn/rms24_api/...
+      label: Log attachment or link (optional)
+      description: Attach a reviewed log file if useful; uploads are disabled by default in this fork.
     validations:
-      required: true
+      required: false
   - type: textarea
     id: notes
     attributes:
-      label: 备注 / Notes
-      description: 例如：Shizuku 怎么起的、是否软重启过、软重启后模块是否正常、装了什么模块
+      label: Notes
+      description: For example, how Shizuku was started, whether a soft reboot occurred, and which modules were installed.
     validations:
       required: false

@@ -5,14 +5,14 @@ Usage:
     python3 tools/ci_release.py            # Interactive menu
     python3 tools/ci_release.py --status   # Show only recent run status
     python3 tools/ci_release.py --build --channel beta --flavors s24 [--publish --tag v3.5.5]
-    python3 tools/ci_release.py --tag v3.5.5            # Create and push a tag (automatically triggers an official release)
+    python3 tools/ci_release.py --tag v3.5.5            # Create and push a tag (publishes this repository's release)
     python3 tools/ci_release.py --download [run_id]     # Download artifacts to dist/
 
 Dependencies: Python standard library only; reads the token from ~/.config/dsh/github.token (never printed or logged).
 """
 import argparse, json, os, subprocess, sys, time, urllib.request, urllib.error, zipfile, io
 
-REPO = 'NanoTurtle1145/root-my-s24'
+REPO = 'BAPPITTO/root-my-s24'
 TOKEN_PATH = os.path.expanduser('~/.config/dsh/github.token')
 WORKFLOW = 'release.yml'
 FLAVORS = ['all', 's24', 'fold', 'exp', 's25', 's23', 's26', 'w', 'gamma']

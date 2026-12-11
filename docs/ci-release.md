@@ -15,12 +15,12 @@ Location: repository Settings → Secrets and variables → Actions → Reposito
 
 | Secret | Contents |
 |---|---|
-| `ANDROID_KEYSTORE_BASE64` | Base64-encoded `s9280.keystore` (`base64 -w0 s9280.keystore`) |
+| `ANDROID_KEYSTORE_BASE64` | Base64-encoded keystore owned by this repository's maintainer |
 | `ANDROID_STORE_PASSWORD` | Keystore password |
 | `ANDROID_KEY_ALIAS` | Key alias |
 | `ANDROID_KEY_PASSWORD` | Key password |
 
-> For local builds, these values go in `~/.gradle/gradle.properties`; in CI, the workflow appends them to the project's `gradle.properties`.
+> **Fork requirement:** use your own signing key; never copy or reuse the upstream project's keystore. Generate and store it outside the repository. For local builds, these values go in `~/.gradle/gradle.properties`; in CI, the workflow appends them to the project's `gradle.properties`.
 > They are removed when the runner is destroyed after the build and are never added to the repository.
 
 ## Build parameters
@@ -51,9 +51,7 @@ GitHub's signed 302 redirect (the redirected blob URL cannot carry Authorization
 
 ## Relationship to the local release script
 
-`tools/release_flavors.py` remains the **primary release path** (it also uploads to the server's `dl/` and writes `latest.json`;
-downloads in China use a mirror). GitHub Actions is a backup/verification path: artifacts can be downloaded and Releases can be published independently.
-Server upload is not part of CI (it requires SSH credentials); if needed later, add `RMS24_SSH_*` secrets and extend the workflow.
+`tools/release_flavors.py` publishes to this fork's GitHub Release by default. Server publishing is opt-in and requires `ROOTMYS24_SSH_TOOL` and `ROOTMYS24_REMOTE_DL` to be set for a server you control. GitHub Actions does not upload to a server.
 
 ## Nightly (daily build)
 
@@ -64,7 +62,7 @@ Server upload is not part of CI (it requires SSH credentials); if needed later, 
 | Trigger | Every day at **19:30 UTC** (= 03:30 Asia/Shanghai the next day) + manual `workflow_dispatch`<br>Avoids the hour: GitHub schedules are busiest at the top of the hour and can be delayed by hours in practice |
 | Channel | Fixed at **`nightly`** (`versionName` like `3.6.4-nightly.307`; dispatch can change it to alpha/beta) |
 | Build | Defaults to two release flavors: `s24,all` |
-| Signing | Secrets present → official keystore; otherwise → **debug signing** with a warning (forks can build but cannot distribute) |
+| Signing | Repository secrets present → the repository maintainer's keystore; otherwise → **debug signing** with a warning (self-test only; do not distribute) |
 | Artifacts | `dist/RootMyS24-nightly-<YYYYMMDD>-<sha8>-v<ver>-build<code>[-flavor].apk` + `SHA256SUMS.txt` |
 | Release | **Rolling pre-release**: tag/release name is `nightly`; each run replaces the previous one (prerelease + APK); the `v*` prefix does not trigger `release.yml` |
 | Retention | Actions Artifact for 7 days; `nightly` release overwritten daily (does not use stable release history) |

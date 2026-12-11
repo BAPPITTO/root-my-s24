@@ -658,7 +658,7 @@ fun SettingsScreen(
                     ListItem(
                         modifier =
                             Modifier.clickable {
-                                onOpenUrl("https://github.com/NanoTurtle1145/root-my-s24")
+                                onOpenUrl("https://github.com/BAPPITTO/root-my-s24")
                             },
                         leadingContent = { Icon(Icons.Rounded.Code, contentDescription = null) },
                         supportingContent = { Text(stringResource(R.string.settings_project_home_summary)) },

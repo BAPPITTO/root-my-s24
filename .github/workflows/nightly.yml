@@ -1,15 +1,13 @@
-# RootMyS24 nightly：每天从 main 自动构建一版「未发布」产物，用来尽早发现 main 挂掉。
+# RootMyS24 nightly: build an unpublished artifact from main each day to catch breakage early.
 #
-# 与 release.yml 的区别：
-#   - 构建 + Actions Artifact（7 天）**并发布一个滚动 pre-release（tag: nightly）**：
-#     每次覆盖同一个 tag/release，只用于验证 main 没挂，不占用正式发布历史
-#   - 渠道固定 alpha（引擎/框架试验线），versionName 形如 3.6.4-alpha.<提交数>
-#   - 签名 secret 缺失时自动退化为 debug 签名（fork 也能跑），并跳过签名校验
+# Compared with release.yml:
+#   - Uploads a 7-day Actions artifact and updates a rolling prerelease (tag: nightly).
+#   - Uses the nightly channel to catch build failures without changing release history.
+#   - Falls back to debug signing when no repository key is configured; do not distribute it.
 #
-# 触发：
-#   - 每天 19:30 UTC（= 次日 03:30 Asia/Shanghai）
-#     故意避开整点：GitHub 的 schedule 在整点最拥堵，实测会被延迟数小时
-#   - 手动 workflow_dispatch（可指定 flavors / 渠道）
+# Triggers:
+#   - Daily at 19:30 UTC (03:30 the next day in Asia/Shanghai).
+#   - Manual workflow_dispatch with optional flavors and channel.
 name: nightly
 
 on:
@@ -18,10 +16,10 @@ on:
   workflow_dispatch:
     inputs:
       flavors:
-        description: '要构建的 flavor（逗号分隔）'
+        description: 'Comma-separated flavors to build'
         default: 's24,all'
       channel:
-        description: '渠道后缀（nightly/alpha/beta）'
+        description: 'Channel suffix (nightly/alpha/beta)'
         type: choice
         options: [nightly, alpha, beta]
         default: nightly
@@ -38,13 +36,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - name: Checkout（完整历史；versionCode = 提交数）
+      - name: Checkout full history
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           fetch-tags: true
 
-      - name: 补齐 origin/main 引用
+      - name: Fetch origin/main for versionCode
         run: git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main || true
 
       - name: Setup JDK 21
@@ -53,10 +51,10 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Gradle 缓存
+      - name: Configure Gradle cache
         uses: gradle/actions/setup-gradle@v4
 
-      - name: 定位 runner 预装 SDK
+      - name: Locate the runner's preinstalled Android SDK
         run: |
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
           echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
@@ -65,7 +63,7 @@ jobs:
           echo "$CT" >> "$GITHUB_PATH"
           echo "$SDK/platform-tools" >> "$GITHUB_PATH"
 
-      - name: 安装 SDK 组件
+      - name: Install Android SDK components
         run: |
           yes | sdkmanager --licenses >/dev/null 2>&1 || true
           sdkmanager --install \
@@ -73,13 +71,13 @@ jobs:
             "platforms;android-37.0" \
             "build-tools;37.0.0" \
             "ndk;29.0.14206865" || {
-              echo "::warning::回退 platforms;android-37"
+              echo "::warning::Falling back to platforms;android-37"
               sdkmanager --install "platforms;android-37" "build-tools;37.0.0" "ndk;29.0.14206865"
             }
           python3 -m pip install --quiet --upgrade cmake ninja
           cmake --version | head -1
 
-      - name: 注入签名（可选）
+      - name: Configure this repository's signing key (optional)
         id: sign
         env:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
@@ -88,20 +86,20 @@ jobs:
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           if [ -z "$KEYSTORE_B64" ]; then
-            echo "::warning::未配置签名 secrets，本次 nightly 用 debug 签名（仅用于自测，不要分发）"
+            echo "::warning::No signing secrets configured; using debug signing for self-testing only"
             echo "signed=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/s9280.keystore"
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/fork.keystore"
           {
-            echo "androidStoreFile=$RUNNER_TEMP/s9280.keystore"
+            echo "androidStoreFile=$RUNNER_TEMP/fork.keystore"
             printf 'androidStorePassword=%s\n' "$STORE_PASS"
             printf 'androidKeyAlias=%s\n' "$KEY_ALIAS"
             printf 'androidKeyPassword=%s\n' "$KEY_PASS"
           } >> gradle.properties
           echo "signed=true" >> "$GITHUB_OUTPUT"
 
-      - name: 解析参数
+      - name: Resolve build parameters
         id: meta
         run: |
           if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
@@ -116,7 +114,7 @@ jobs:
           echo "date=$(date -u +%Y%m%d)" >> "$GITHUB_OUTPUT"
           echo "sha8=${GITHUB_SHA::8}" >> "$GITHUB_OUTPUT"
 
-      - name: 构建
+      - name: Build APKs
         run: |
           set -euo pipefail
           CHANNEL="${{ steps.meta.outputs.channel }}"
@@ -130,7 +128,7 @@ jobs:
           echo "gradle tasks: ${TASKS[*]}"
           ./gradlew "${TASKS[@]}" -Prms24Channel="$CHANNEL" --no-daemon --console=plain
 
-      - name: 收集产物
+      - name: Collect APKs
         id: pack
         run: |
           set -euo pipefail
@@ -144,7 +142,7 @@ jobs:
             f="$(echo "$f" | tr -d ' ')"
             [ -z "$f" ] && continue
             APK="app/build/outputs/apk/$f/release/app-$f-release.apk"
-            [ -f "$APK" ] || { echo "::error::缺少产物 $APK"; exit 1; }
+            [ -f "$APK" ] || { echo "::error::Missing artifact: $APK"; exit 1; }
             BADGING="$("$AAPT" dump badging "$APK" | head -1)"
             CODE="$(echo "$BADGING" | sed -n "s/.*versionCode='\([0-9]*\)'.*/\1/p")"
             VER="$(echo "$BADGING" | sed -n "s/.*versionName='\([^']*\)'.*/\1/p")"
@@ -163,16 +161,16 @@ jobs:
           done
           cat dist/SHA256SUMS.txt
 
-      - name: 生成摘要
+      - name: Write build summary
         run: |
           {
             echo "## RootMyS24 nightly"
             echo ""
-            echo "- 提交：\`${GITHUB_SHA}\`（${{ github.ref_name }}）"
-            echo "- 渠道：${{ steps.meta.outputs.channel }}"
-            echo "- 签名：${{ steps.sign.outputs.signed == 'true' && '官方 keystore' || 'debug（未配置 secrets）' }}"
+            echo "- Commit: \`${GITHUB_SHA}\` (\`${{ github.ref_name }}\`)"
+            echo "- Channel: ${{ steps.meta.outputs.channel }}"
+            echo "- Signing: ${{ steps.sign.outputs.signed == 'true' && 'repository-maintainer key' || 'debug (no secrets configured)' }}"
             echo ""
-            echo "| 文件 | 大小 |"
+            echo "| File | Size |"
             echo "|---|---|"
             for f in dist/*.apk; do
               echo "| \`$(basename "$f")\` | $(du -h "$f" | cut -f1) |"
@@ -180,7 +178,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           cat dist/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 上传 Artifact（保留 7 天）
+      - name: Upload artifact (7-day retention)
         uses: actions/upload-artifact@v4
         with:
           name: nightly-${{ steps.meta.outputs.date }}-${{ steps.meta.outputs.sha8 }}
@@ -188,21 +186,21 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-      - name: "发布滚动 pre-release（tag: nightly）"
+      - name: "Publish rolling prerelease (tag: nightly)"
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
-          # 滚动：每次删掉旧的 nightly release + tag，再按本次提交重建。
-          # 不用 v* 前缀，所以不会触发 release.yml。
+          # Replace the previous nightly release and tag with this build.
+          # The tag does not use the v* prefix, so it does not trigger release.yml.
           gh release delete nightly --yes --cleanup-tag 2>/dev/null || true
           {
-            echo "每日自动构建（nightly），**不是正式版本**，不保证可用。"
+            echo "Automated nightly build; **not a stable release** and not guaranteed to work."
             echo
-            echo "- 提交：\`${GITHUB_SHA}\`"
-            echo "- 渠道：nightly（versionName 见文件名）"
-            echo "- 签名：${{ steps.sign.outputs.signed == 'true' && '官方 keystore' || 'debug 签名（未配置 secrets，勿分发）' }}"
-            echo "- Artifact：Actions 保留 7 天，本 release 每日覆盖"
+            echo "- Commit: \`${GITHUB_SHA}\`"
+            echo "- Channel: nightly (versionName is in the filename)"
+            echo "- Signing: ${{ steps.sign.outputs.signed == 'true' && 'repository-maintainer key' || 'debug key (not for distribution)' }}"
+            echo "- Artifact: Actions retains it for 7 days; this release is replaced daily"
             echo
             echo '```'
             cat dist/SHA256SUMS.txt

@@ -17,7 +17,7 @@
  */
 declare(strict_types=1);
 
-const REPO = 'NanoTurtle1145/root-my-s24';
+const REPO = 'BAPPITTO/root-my-s24';
 const API_BASE = 'https://api.github.com/repos/' . REPO;
 const DATA_DIR = __DIR__ . '/data';
 const CACHE_TTL = 1800; // 30 minutes: unauthenticated quota is 60 requests/hour; one refresh cycle uses about 8 requests.

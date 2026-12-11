@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""Release multiple flavor builds to one GitHub release and update the server's update manifest.
+"""Release multiple flavor builds to this fork's GitHub release.
 
 Usage:
     python3 tools/release_flavors.py --channel beta --dry-run      # Build, validate, and generate the manifest only
-    python3 tools/release_flavors.py --channel beta                # Build + publish to GitHub + upload to the server
+    python3 tools/release_flavors.py --channel beta                # Build + publish to this fork's GitHub release
     python3 tools/release_flavors.py --channel beta --skip-build   # Reuse existing artifacts
+    python3 tools/release_flavors.py --publish-server               # Also upload to a server configured by environment
 
 Artifact naming:
     all            RootMyS24-v<ver>-build<code>.apk          (preserves the legacy naming)
     s24/s25/...    RootMyS24-v<ver>-build<code>-<flavor>.apk
 
-Manifest (written to server dl/latest.json):
+Manifest (written locally to latest.json):
     {"versionName","versionCode","releasedAt","notes","channels":{flavor:{file,sha256,mirror}}}
 
-⚠️ APKs in server dl/ are the **primary download source** (GitHub is often inaccessible from China).
-   The script uploads them by default; to publish only on GitHub, use --skip-server and add a "url" field to the manifest.
+Server publishing is opt-in. Set ROOTMYS24_SSH_TOOL and ROOTMYS24_REMOTE_DL to your own
+server before using --publish-server; this fork has no upstream-server publishing defaults.
 """
 import argparse
 import hashlib
@@ -29,22 +30,18 @@ import time
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO = 'NanoTurtle1145/root-my-s24'
-SSH_TOOL = os.path.expanduser('~/.config/dsh/rms24_api_ssh.py')
+REPO = 'BAPPITTO/root-my-s24'
+SSH_TOOL = os.environ.get('ROOTMYS24_SSH_TOOL', '')
 GH_TOKEN = os.path.expanduser('~/.config/dsh/github.token')
-REMOTE_DL = '/www/wwwroot/ntblog_cn/rms24_api/dl'
+REMOTE_DL = os.environ.get('ROOTMYS24_REMOTE_DL', '')
 STAGE = '/tmp/rms24-release'
 
 FLAVORS = ['all', 's24', 's25', 's23', 's26', 'fold', 'w', 'exp']
 # Default release set: all + series with verified payloads + the test build.
 # s25/s23/s26/w currently have no verified payloads (no bundled payloads); add them once verified entries exist.
 RELEASE_FLAVORS = ['all', 's24', 'fold', 'exp']
-JDK = '/usr/lib/jvm/java-21-openjdk'
-
-
 def sh(cmd, timeout=1800, env=None):
     e = dict(os.environ)
-    e.setdefault('JAVA_HOME', JDK)
     if env:
         e.update(env)
     r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True,
@@ -71,16 +68,19 @@ def sha256_of(path):
 
 
 def aapt_badging(apk):
-    bt = '/home/nt/\u9879\u76ee/samsung_root_research/06_\u5de5\u5177\u94fe/android-14'
-    rc, out = sh([os.path.join(bt, 'aapt'), 'dump', 'badging', apk], timeout=120)
+    sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
+    build_tools = os.environ.get('ANDROID_BUILD_TOOLS_VERSION', '37.0.0')
+    aapt = os.path.join(sdk, 'build-tools', build_tools, 'aapt') if sdk else 'aapt'
+    rc, out = sh([aapt, 'dump', 'badging', apk], timeout=120)
     m = re.search(r"versionCode='(\d+)' versionName='([^']*)'", out)
     return (int(m.group(1)), m.group(2)) if m else (None, None)
 
 
 def verify_signature(apk):
-    bt = '/home/nt/\u9879\u76ee/samsung_root_research/06_\u5de5\u5177\u94fe/android-14'
-    rc, out = sh([os.path.join(bt, 'apksigner'), 'verify', '--print-certs', apk],
-                 timeout=180, env={'JAVA_HOME': JDK})
+    sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
+    build_tools = os.environ.get('ANDROID_BUILD_TOOLS_VERSION', '37.0.0')
+    apksigner = os.path.join(sdk, 'build-tools', build_tools, 'apksigner') if sdk else 'apksigner'
+    rc, out = sh([apksigner, 'verify', '--print-certs', apk], timeout=180)
     m = re.search(r'certificate SHA-256 digest: ([a-f0-9]+)', out)
     return m.group(1) if m else ''
 
@@ -155,10 +155,14 @@ def main():
     ap.add_argument('--dry-run', action='store_true', help='Only build/validate and generate the local manifest')
     ap.add_argument('--skip-build', action='store_true')
     ap.add_argument('--skip-github', action='store_true')
-    ap.add_argument('--skip-server', action='store_true')
+    ap.add_argument('--publish-server', action='store_true',
+                    help='Upload to a server configured with ROOTMYS24_SSH_TOOL and ROOTMYS24_REMOTE_DL')
     ap.add_argument('--notes', default='')
     ap.add_argument('--notes-file', default='', help='Release notes Markdown file')
     args = ap.parse_args()
+
+    if args.publish_server and (not SSH_TOOL or not REMOTE_DL):
+        ap.error('--publish-server requires ROOTMYS24_SSH_TOOL and ROOTMYS24_REMOTE_DL for your own server')
 
     if args.notes_file:
         args.notes = open(args.notes_file, encoding='utf-8').read()
@@ -237,12 +241,12 @@ def main():
             if a.get('state') != 'uploaded':
                 sys.exit('Upload failed: %s' % json.dumps(a, ensure_ascii=False)[:300])
             manifest['channels'][f]['mirror'] = url
-        # Rewrite the manifest after adding mirrors, or the server will receive the old file without them.
+        # Rewrite the manifest after adding mirrors so later server publishing includes them.
         with open(mpath, 'w', encoding='utf-8') as fh:
             json.dump(manifest, fh, ensure_ascii=False, indent=2)
             fh.write('\n')
 
-    if not args.skip_server:
+    if args.publish_server:
         for f, r in results.items():
             ok, msg = remote_put(os.path.join(STAGE, r['file']), REMOTE_DL + '/' + r['file'])
             print('  Server %-30s %s' % (r['file'], 'ok' if ok else 'FAIL ' + msg))

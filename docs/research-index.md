@@ -52,7 +52,7 @@ Firmware version: S9280ZCS6DZF2 (One UI 8.5, 2026-06), kernel `6.1.145-android14
 | `~/sam85/scripts/` | flash.sh / repack_kernel.sh / make_abl_only.sh, etc. |
 | `s9280_port/android-ndk-r29/` | NDK r29 (build payloads / diagnostic tools) |
 | `s9280_port/android-14/` | build-tools (apksigner) |
-| `s9280_port/s9280.keystore` | Signing key (pass: s9280root) |
+| `s9280_port/*.keystore` | Local signing material; never store the key or its passwords in this repository |
 
 ## 6. Release artifacts
 

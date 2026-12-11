@@ -110,8 +110,8 @@ New entries should default to `tested = false` and only be changed to `true` aft
 **You may fork, but please read the "If You Are Forking and Compiling Yourself" section in `AGENTS.md` first.** 
 Summary:
 
-1. **Change the statistics upload address** (`LogUploader.DEFAULT_ENDPOINT`, `PayloadStatus.ENDPOINT`), or set it to `""` to disable uploading entirely.
-2. **Use your own signature keystore.** The server distinguishes official from third-party builds by signature. Non-official signatures are marked as `third_party` and **excluded from statistics**. Therefore, forgetting to change the address won't pollute official success rates, but it will still waste official bandwidth.
+1. **Use your own statistics service or keep uploads disabled.** This fork defaults both `LogUploader.DEFAULT_ENDPOINT` and `PayloadStatus.ENDPOINT` to `""`; do not direct users' runtime logs to the upstream service.
+2. **Use your own signature keystore.** Never use or impersonate the upstream signing key. Non-official signatures are not official builds; keep `BuildOrigin.OFFICIAL_CERT_SHA256` unchanged.
 3. **Custom payloads do not require server manifest changes:** Non-official builds automatically skip the online manifest and only use the built-in one.
 4. **Do not blindly copy others' payloads.** Reasons stated above.
 
@@ -139,4 +139,4 @@ Summary:
 
 By submitting a contribution, you agree to release your contribution under this project's license. Please **do not** submit code of unknown origin, without a license, or that explicitly forbids redistribution (e.g., some repositories without a LICENSE file; you may reference their concepts, but do not copy their implementation).
 
-Known redistributable reference implementations: SamTimer (MIT), Root-My-Galaxy-Payloads (Apache-2.0), KernelSU (GPL-2.0). Ensure corresponding declarations are retained in `THIRD_PARTY_NOTICES.md` upon merging.
+Known reference implementations: SamTimer (listed as MIT in the original RootMyS24 contribution guide, but its own repository has no root license file), Root-My-Galaxy-Payloads (Apache-2.0), and KernelSU (GPL-3.0 for the bundled upstream versions). Verify exact provenance and preserve required source attribution and license files; see `THIRD_PARTY_NOTICES.md`.

@@ -28,14 +28,10 @@ import org.json.JSONObject
  */
 object LogUploader {
 
-    /**
-     * Self-hosted log-collection service endpoint.
-     *
-     * The hostname must be `blog.nanoturtle.cn`, not `ntblog.cn`: the server certificate's SAN
-     * contains only the former, and Android rejects the handshake with a hostname mismatch for
-     * the latter.
-     */
-    const val DEFAULT_ENDPOINT = "https://blog.nanoturtle.cn/rms24_api/api.php"
+    /** Fork builds do not send runtime logs or feedback unless a maintainer configures an endpoint. */
+    const val DEFAULT_ENDPOINT = ""
+
+    private const val LEGACY_UPSTREAM_ENDPOINT = "https://blog.nanoturtle.cn/rms24_api/api.php"
 
     /**
      * Collection-service token. It is compiled into the APK and can be retrieved by decompiling
@@ -75,11 +71,16 @@ object LogUploader {
 
     private val JSON = "application/json; charset=utf-8".toMediaType()
 
-    fun endpoint(context: Context): String =
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-            .getString(KEY_ENDPOINT, null)
-            ?.takeIf { it.isNotBlank() }
-            ?: DEFAULT_ENDPOINT
+    fun endpoint(context: Context): String {
+        val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+        val configured = prefs.getString(KEY_ENDPOINT, null) ?: return DEFAULT_ENDPOINT
+        val normalized = configured.trim()
+        if (normalized == LEGACY_UPSTREAM_ENDPOINT) {
+            prefs.edit().putString(KEY_ENDPOINT, "").apply()
+            return ""
+        }
+        return normalized
+    }
 
     fun setEndpoint(context: Context, url: String) {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)

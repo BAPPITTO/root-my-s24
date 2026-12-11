@@ -1,106 +1,105 @@
-name: 🐞 Bug 报告 / Bug report
-description: 提权失败、卡死、重启、模块不加载等问题 / Exploit fails, hangs, reboot, module not loading
+name: 🐞 Bug report
+description: Report failures, hangs, unexpected reboots, or modules not loading
 title: "[Bug] "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        提 bug 前请先确认：机型表里你的固件在「已实测成功」列表里（或你开了「启用未经测试的载荷」）。
-        日志请在 App 内上传后把服务器返回的链接贴进来（设置 → 运行日志），不要只贴截图。
+        Before reporting, check whether your firmware is listed as verified or whether untested payloads are enabled.
+        Log uploads are disabled by default in this fork. If you attach a log, review it first and remove personal information.
   - type: input
     id: device
     attributes:
-      label: 机型 / Device model
-      placeholder: 例如 SM-S9280 / SM-S921E / SM-S928B
+      label: Device model
+      placeholder: e.g. SM-S9280 / SM-S921E / SM-S928B
     validations:
       required: true
   - type: input
     id: firmware
     attributes:
-      label: 固件构建号 / Firmware build
-      description: 设置 → 关于手机 → 软件信息 → 版本号，或 `getprop ro.build.display.id`
-      placeholder: 例如 S9280ZHU6EZIF
+      label: Firmware build
+      description: Find it under Settings → About phone → Software information, or run `getprop ro.build.display.id`.
+      placeholder: e.g. S9280ZHU6EZIF
     validations:
       required: true
   - type: input
     id: kernel
     attributes:
-      label: 内核版本 / Kernel version
-      placeholder: 例如 6.1.162-android14-11-34343818
+      label: Kernel version
+      placeholder: e.g. 6.1.162-android14-11-34343818
     validations:
       required: true
   - type: input
     id: app_version
     attributes:
-      label: RootMyS24 版本 / App version
-      description: 设置 → 关于 里能看到版本号和 build 号
-      placeholder: 例如 v3.6.2-s24 (build 269)
+      label: RootMyS24 version
+      description: Find the version and build number under Settings → About.
+      placeholder: e.g. v3.6.2-s24 (build 269)
     validations:
       required: true
   - type: dropdown
     id: engine
     attributes:
-      label: 提权引擎 / Exploit engine
+      label: Engine
       options:
         - GhostLock 43499
-        - 98260 UAF（SamTimer）
-        - 不确定 / Not sure
+        - 98260 UAF (SamTimer)
+        - Not sure
     validations:
       required: true
   - type: dropdown
     id: ksu_driver
     attributes:
-      label: KSU 驱动版本 / KernelSU driver
+      label: KernelSU driver
       options:
         - 3.2.5
-        - 3.3.0（实验 / experimental）
-        - 没到这一步 / Never reached this step
+        - 3.3.0 (experimental)
+        - Never reached this step
     validations:
       required: true
   - type: dropdown
     id: symptom
     attributes:
-      label: 现象 / Symptom
+      label: Symptom
       multiple: true
       options:
-        - 提权失败（显示失败/错误）
-        - parking without reap（提示杀掉进程重开）
-        - 软重启 / soft reboot
-        - 硬重启 / hard reboot（整机重启）
-        - KSU 管理器自动打开
-        - Vector / Zygisk 模块不加载
-        - App 闪退 / crash
-        - 其他 / Other
+        - Root attempt failed or showed an error
+        - Parking without reap warning appeared
+        - Soft reboot
+        - Hard reboot (device restarted)
+        - KernelSU Manager opened unexpectedly
+        - Vector or Zygisk modules did not load
+        - App crashed
+        - Other
     validations:
       required: true
   - type: textarea
     id: reproduce
     attributes:
-      label: 复现步骤 / Steps to reproduce
-      placeholder: 1. 重启手机 2. 打开 App ... 3. ...
+      label: Steps to reproduce
+      placeholder: 1. Reboot the phone 2. Open the app ... 3. ...
     validations:
       required: true
   - type: input
     id: log_code
     attributes:
-      label: 日志编号 / Run-log ID
-      description: App → 运行日志 → 右上角「复制编号」；跑完后日志页底部也会显示「本地日志编号: xxxxxxxx」
-      placeholder: 例如 3fa9c1d2
+      label: Local run-log ID (optional)
+      description: Find it on the app's Logs page. This ID is local and is not uploaded by this fork.
+      placeholder: e.g. 3fa9c1d2
     validations:
-      required: true
+      required: false
   - type: input
     id: log_link
     attributes:
-      label: 日志链接或附件（可选） / Log link or attachment (optional)
-      description: 有服务器链接或 GitHub gist/附件就贴，没有可留空——编号已经够定位
-      placeholder: https://blog.nanoturtle.cn/rms24_api/...
+      label: Log attachment or link (optional)
+      description: Attach a reviewed log file or link if it helps diagnose the issue.
     validations:
       required: false
   - type: textarea
     id: extra
     attributes:
-      label: 补充信息 / Extra
-      description: 是否解锁 BL、KNOX 状态、已装模块（Zygisk Next / Vector / HMA / LSPosed…）、是否开了 BakaSU
+      label: Additional details
+      description: Bootloader status, KNOX status, installed modules, and whether BakaSU is enabled.
     validations:
       required: false
