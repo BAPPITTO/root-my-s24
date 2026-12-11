@@ -14,18 +14,20 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Required from API 33 for the framework's status notification toggle to do anything. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
-    <!-- 运行期持有 partial wakelock：显示照样关掉（压内核竞态），但不让系统进 Doze ——
-         否则 adb 拉起的 Shizuku 这类后台进程会在跑的过程中被系统回收（用户实测反馈）。 -->
+    <!-- Hold a partial wakelock at runtime: the display can still turn off (reducing kernel races),
+         but the system will not enter Doze. Otherwise, background processes such as Shizuku
+         started by ADB may be reclaimed while running (as reported by users). -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <!-- Installing a module downloaded from the store. -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- The module and scope lists have to see every installed package, not just launchable ones. -->
     <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES"
         tools:ignore="QueryAllPackagesPermission" />
-    <!-- 无线调试「通知配对」：配对码经通知 RemoteInput 回调时，App 必然在后台，
-         必须走前台服务通道才能让 Service 活到 SPAKE2 握手完成。
-         Android 12+ 缺这两个权限时 startForeground 会被 enforcePermission 直接拒绝
-         （日志表现为 RemoteException + 进程被杀 + 配对「没下文」）。 -->
+    <!-- Wireless debugging "pair via notification": when the pairing code arrives through the
+         notification RemoteInput callback, the app is necessarily in the background. A foreground
+         service is required to keep the service alive until the SPAKE2 handshake completes.
+         On Android 12+, startForeground is rejected by enforcePermission without these permissions
+         (logs show RemoteException, process termination, and a pairing flow that never completes). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
@@ -58,36 +60,38 @@
             </intent-filter>
         </activity>
 
-        <!-- 系统版本选择页：RootFlow 版本卡片跳转，独立全屏选择载荷。 -->
+        <!-- System-version picker: opened from the RootFlow version card; full-screen payload selection. -->
         <activity
             android:name=".ui.firmware.FirmwareSelectActivity"
             android:exported="false"
             android:theme="@style/Theme.Vector" />
 
-        <!-- 本机历史运行日志页：运行日志页工具栏「历史日志」按钮进入。 -->
+        <!-- Local run-log history: opened from the "Log history" button in the run-log toolbar. -->
         <activity
             android:name=".ui.screens.logs.RunLogHistoryActivity"
             android:exported="false"
             android:theme="@style/Theme.Vector" />
 
         <!--
-          无线调试通知配对：通知上 RemoteInput 的 PendingIntent 指向此 Service，
-          在后台接收配对码并执行配对，不打断系统设置里的配对码页面
-          （Activity 接收会把用户带回 App，导致配对码页面关闭、服务停止）。
+          Wireless debugging pairing via notification: the notification's RemoteInput PendingIntent
+          targets this Service, which receives the pairing code in the background and completes
+          pairing without interrupting the pairing-code screen in system settings. Receiving it in
+          an Activity would return the user to the app, closing that screen and stopping the service.
         -->
         <service
             android:name=".rootmy.PairingReplyService"
             android:exported="false"
             android:foregroundServiceType="specialUse">
-            <!-- Android 14+ 要求 specialUse 前台服务说明具体用途（供应用市场审核，
-                 本地自签安装不影响）。 -->
+            <!-- Android 14+ requires a specialUse foreground service to state its specific purpose
+                 (for app-store review; local sideloading is unaffected). -->
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="adb_wireless_pairing" />
         </service>
 
-        <!-- SamTimer(98260) 的 Shizuku UserService：exploit 挂在常驻进程上，
-             App 切后台/打开管理器不会把它带走（原版 SamTimer 同款做法）。 -->
+        <!-- Shizuku UserService for SamTimer (98260): the exploit runs in a persistent process,
+             which is not killed when the app is backgrounded or the manager is opened
+             (the same approach as the original SamTimer). -->
         <service
             android:name=".rootmy.SamTimerUserService"
             android:exported="false"

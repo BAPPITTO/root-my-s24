@@ -1,37 +1,37 @@
-# 提案：把「选载荷」从机型卡改成内核线 + 自动检测
+# Proposal: Replace Device-Model Cards with Kernel Lines + Auto-Detection
 
-> 状态：**提案，未实现**。目标是把当前 72 条 `FirmwareVersion` 条目收敛到 ~10 个内核线 target，
-> 并把设置页、关于页从"一屏铺开"改成"3 个入口 + 子页"。
+> Status: **Proposal, not implemented**. The goal is to consolidate the current 72 `FirmwareVersion` entries into ~10 kernel-line targets,
+> and change the Settings and About pages from "everything on one screen" to "3 entry points + subpages".
 
-## 1. 现在为什么冗杂
+## 1. Why the current model is bloated
 
-`FirmwareVersion` 一条 = 一个机型 + 一个构建 + 一个引擎 + 一个 ksud + tested 标记。
-但真正决定"能不能打、该用哪份载荷"的只有三件事：
+One `FirmwareVersion` entry = one model + one build + one engine + one ksud + tested flag.
+But only three things actually determine "whether it can run and which payload to use":
 
-1. **内核构建号**（如 `34343818`）——决定 98260 的载荷是否适用
-2. **引擎**（98260 / 43499）——决定走哪条链
-3. **ksud 驱动**（3.2.5 / 3.3.0）——决定 late-load 用哪份驱动
+1. **Kernel build number** (e.g. `34343818`) — determines whether the 98260 payload applies
+2. **Engine** (98260 / 43499) — determines which chain to use
+3. **ksud driver** (3.2.5 / 3.3.0) — determines which driver to use for late-load
 
-机型名、区域、系列都只是**别名**。现在每加一个 userspace 更新（EZJB/EZJD）、每加一台同内核机器
-（S928U1/S921W），就要加一条，条目数线性膨胀：
+Model name, region, and series are just **aliases**. Every new userspace update (EZJB/EZJD) or
+same-kernel device (S928U1/S921W) currently requires another entry, so the count grows linearly:
 
-| 现状 | 数量 |
+| Current state | Count |
 |---|---|
-| `FirmwareVersion` 条目 | **72** |
-| 其中 98260 条目 | 6 |
-| 其中 43499 条目 | 66（大量同载荷重复：S9280DZF2/S9260DZF2/S9210DZF2…） |
-| 设置页分组 / 条目 | 7 组 / ~20 项 |
-| 关于页分组 | 设备信息 + 8 条 FAQ + 许可 + 论坛 |
+| `FirmwareVersion` entries | **72** |
+| 98260 entries | 6 |
+| 43499 entries | 66 (many repeat the same payload: S9280DZF2/S9260DZF2/S9210DZF2…) |
+| Settings page groups / entries | 7 groups / ~20 items |
+| About page groups | Device info + 8 FAQs + license + forum |
 
-## 2. 目标数据模型
+## 2. Target data model
 
 ```kotlin
 data class Target(
     val kernelLine: String,          // "6.1.162-34343818"
-    val kernelBuild: String?,        // "34343818"；null = 按 payload 逐构建定标（43499）
-    val payloads: Map<Engine, Payload>,   // 98260: 通用 libtimer；43499: cve-2026-43499-<build>
+    val kernelBuild: String?,        // "34343818"; null = calibrate per payload build (43499)
+    val payloads: Map<Engine, Payload>,   // 98260: generic libtimer; 43499: cve-2026-43499-<build>
     val ksud: Map<KsuDriver, String>,
-    val devices: List<DeviceAlias>,  // 只用于显示/搜索
+    val devices: List<DeviceAlias>,  // display/search only
     val tested: Boolean,
     val note: String,
 )
@@ -39,91 +39,91 @@ data class Target(
 data class DeviceAlias(val model: String, val region: Region, val builds: List<String>)
 ```
 
-估算收敛后：**~10 个 target**
+Estimated consolidation: **~10 targets**
 
-| kernelLine | 覆盖 |
+| kernelLine | Coverage |
 |---|---|
-| 6.1.162-34343818 | S9280/S928B/S9210/S921E/S921W/S9260/S928U1 的 EZIF/EZJ1/EZJB/EZJD… |
-| 6.1.145-3254743 | S9280/S9210/S9260/S928B 的 DZE2–DZH3 |
-| 6.1.145-33419968 | 美版 S926U1 DZE2（独立 p0） |
+| 6.1.162-34343818 | EZIF/EZJ1/EZJB/EZJD… for S9280/S928B/S9210/S921E/S921W/S9260/S928U1 |
+| 6.1.145-3254743 | DZE2–DZH3 for S9280/S9210/S9260/S928B |
+| 6.1.145-33419968 | US S926U1 DZE2 (independent p0) |
 | 6.1.128-31999054 | CZA1 / CZB2 / CZD2 / CZC1 |
 | 6.1.99-30958380 | BYD9 / BYH7 |
 | 6.1.75-29543898 | AXK5 / AYB3 |
 | 6.6.98 | S25 CZG1 |
 | 6.12.x | S26 AZG1 |
-| 5.15 / 5.10 | S23 / W23（未验证移植） |
+| 5.15 / 5.10 | S23 / W23 (unverified port) |
 
-## 3. UI 方案
+## 3. UI proposal
 
-### 3.1 机型页：自动检测卡 + 可折叠的"换机型"
+### 3.1 Device page: auto-detection card + collapsible "Change device"
 
 ```
 ┌─────────────────────────────────────────────┐
-│  当前设备（自动检测）                        │
+│  Current device (auto-detected)              │
 │  SM-S9280 · S9280ZHU6EZJB                    │
 │  kernel 6.1.162-34343818                     │
-│  推荐：98260 UAF · 驱动 3.2.5 · 已实测        │
-│  载荷：samtimer/libtimer (kernel 34343818)   │
+│  Recommended: 98260 UAF · driver 3.2.5 · tested │
+│  Payload: samtimer/libtimer (kernel 34343818) │
 │                                             │
-│              [ 开始 Root ]                  │
-│  ▸ 高级（改引擎/驱动）                       │
+│              [ Start Root ]                  │
+│  ▸ Advanced (change engine/driver)           │
 └─────────────────────────────────────────────┘
 
-▸ 换机型 / 手动选择
-  按内核线分组（不是按系列）：
-  6.1.162 · 34343818   98260   已实测
+▸ Change device / manual selection
+  Group by kernel line (not by series):
+  6.1.162 · 34343818   98260   tested
     └ S9280 / S928B / S921E / S921W / S928U1 …
-  6.1.145 · 3254743    43499   已实测
+  6.1.145 · 3254743    43499   tested
     └ S9280 / S9210 / S9260 / S928B …
-  6.1.128 · 31999054   43499   未验证
-  6.6.98               43499   未验证
-  ▸ 其他内核线（未验证移植，需开启"未经测试的载荷"）
+  6.1.128 · 31999054   43499   unverified
+  6.6.98               43499   unverified
+  ▸ Other kernel lines (unverified ports; enable "Untested payloads")
 ```
 
-- 覆盖判断继续用**内核构建号**（已实现，见 `coversBuild`）
-- 构建串只在设备别名里出现，不再影响条目数量
-- 搜索框支持直接输入构建号（`EZJD` / `34343818`）
+- Continue determining coverage by **kernel build number** (already implemented; see `coversBuild`)
+- Build strings appear only in device aliases and no longer increase entry count
+- Search box accepts build numbers directly (`EZJD` / `34343818`)
 
-### 3.2 设置页：3 个入口，主页 ≤ 6 项
+### 3.2 Settings page: 3 entry points, home page ≤ 6 items
 
-| 页 | 内容 |
+| Page | Contents |
 |---|---|
-| **常用** | 授权方式（Shizuku/无线调试）· 自动熄屏 · 运行日志共享 · 检查更新 |
-| **高级**（子页） | 默认引擎 · 默认驱动 · 禁用 KSU 模块 · SELinux 策略 · Raw log · 启用未测试载荷 |
-| **诊断与关于**（子页） | 版本/build · 日志导出 · 安装 ID · 隐私政策 · 开源许可 · 调试模式（版本连点 7 下） |
+| **Common** | Authorization method (Shizuku/Wireless debugging) · Auto screen-off · Share runtime logs · Check for updates |
+| **Advanced** (subpage) | Default engine · Default driver · Disable KSU modules · SELinux policy · Raw log · Enable untested payloads |
+| **Diagnostics & About** (subpage) | Version/build · Export logs · Installation ID · Privacy policy · Open-source licenses · Debug mode (tap version 7 times) |
 
-规则：一次性/排障用的开关全部下沉到「高级」；设置主页不再出现 SectionLabel 堆叠。
+Rule: Move all one-off/troubleshooting switches under "Advanced"; the Settings home page should no longer stack SectionLabels.
 
-### 3.3 关于页：一屏卡片 + 折叠
+### 3.3 About page: one-screen cards + expandable sections
 
 ```
-[图标] RootMyS24   v3.6.4-beta.1 (build 293)
-       双引擎临时 root
+[Icon] RootMyS24   v3.6.4-beta.1 (build 293)
+       Dual-engine temporary root
 
-[检查更新]  [隐私政策]  [开源许可]
+[Check for updates]  [Privacy policy]  [Open-source licenses]
 
-▸ 设备与环境（型号/系统/内核/KNOX/管理器版本）
-▸ 常见问题（8 条 FAQ → 子页）
-▸ 致谢与贡献者（SamTimer / IonStack / Root-My-Galaxy / KernelSU…）
-▸ 社群（论坛入口，token 对话框放这里）
+▸ Device and environment (model/OS/kernel/KNOX/manager version)
+▸ FAQs (8 items → subpage)
+▸ Acknowledgements and contributors (SamTimer / IonStack / Root-My-Galaxy / KernelSU…)
+▸ Community (forum entry; place the token dialog here)
 ```
 
-许可证全文从当前页移到子页（异步加载 + 失败重试仍保留）。
+Move the full license text from the current page to a subpage (retain asynchronous loading + retry on failure).
 
-## 4. 迁移
+## 4. Migration
 
-1. `FirmwareVersion` 保留为"别名层"：旧条目名映射到新 Target（旧偏好、旧日志、服务端清单不失效）
-2. 新 UI 先与旧列表并存一个版本；旧列表标记「经典视图」供回退
-3. 服务端 `payloads.json` 结构不变（仍按 asset 下发），只是本地 Target 引用它
+1. Keep `FirmwareVersion` as an "alias layer": map old entry names to new Targets (old preferences, logs, and server manifests remain valid)
+2. Keep the new and old UIs side by side for one release; label the old list "Classic view" for fallback
+3. Keep the server `payloads.json` structure unchanged (assets are still delivered as before); local Targets simply reference it
 
-## 5. 实施顺序
+## 5. Implementation order
 
-| 阶段 | 内容 | 风险 |
+| Phase | Contents | Risk |
 |---|---|---|
-| 1 | Target 模型 + 自动检测卡（机型页顶部） | 低（新增，不动旧列表） |
-| 2 | 换机型页按内核线分组 + 搜索 | 中（UI 重排） |
-| 3 | 设置页 3 入口 + 高级子页 | 低（纯导航） |
-| 4 | 关于页收敛 + FAQ 子页 | 低 |
-| 5 | 移除旧 Flat 列表（保留经典视图开关） | 低 |
+| 1 | Target model + auto-detection card (top of device page) | Low (additive; does not touch old list) |
+| 2 | Group device selection by kernel line + search | Medium (UI rearrangement) |
+| 3 | Three Settings entry points + Advanced subpage | Low (navigation only) |
+| 4 | Consolidate About page + FAQ subpage | Low |
+| 5 | Remove old flat list (retain Classic view switch) | Low |
 
-建议先做 **1 + 2**（payload 选择是持续膨胀的部分），3/4 可以同版本带上。
+Recommend starting with **1 + 2** (payload selection continues to grow); 3/4 can be included in the same release.

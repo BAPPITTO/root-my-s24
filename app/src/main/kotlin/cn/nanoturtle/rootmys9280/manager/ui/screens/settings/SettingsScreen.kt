@@ -88,16 +88,18 @@ private const val KEY_DISABLE_KSU_MODULES = "disable_ksu_modules"
 private const val KEY_HIDE_SU_COMPAT = "hide_su_compat"
 private const val KEY_DEBUG_MODE = "debug_mode"
 
-/** 点版本号多少下开启调试模式 */
+/** Number of taps on the version number required to enable debug mode. */
 private const val DEBUG_TAPS = 7
 
-/** 分组卡片里的行用透明容器色，避免 ListItem 在 Card 内再叠一层色块。 */
+/** Use a transparent container color for rows in grouped cards to avoid an extra color block
+ * behind ListItem inside the Card. */
 private val cardRowColors
     @Composable get() = ListItemDefaults.colors(containerColor = Color.Transparent)
 
 /**
- * 设置页：运行（自动熄屏 / 日志模式）+ 关于（检查更新 / 项目主页）+ 版本信息。
- * 纯静态 UI，偏好直接读写 SharedPreferences("settings")，无需 ViewModel。
+ * Settings page: runtime (auto screen-off / log mode) + about (check for updates / project page)
+ * + version information.
+ * Static UI; preferences are read/written directly in SharedPreferences("settings"), with no ViewModel.
  */
 @Composable
 fun SettingsScreen(
@@ -131,12 +133,14 @@ fun SettingsScreen(
                     RootViewModel.untestedPayloadsDefault,
                 ))
     }
-    // DirtyFrag 引擎（alpha）：默认关闭，开启后跑 root 前会先做设备自检
+    // DirtyFrag engine (alpha): disabled by default; enabling it runs a device check before root.
     var dfEngineEnabled by remember {
         mutableStateOf(prefs.getBoolean(KEY_DF_ENGINE_ENABLED, false))
     }
-    // late-load 前禁用已安装的 KernelSU 模块：默认关闭，用于规避冲突模块导致的自动重启
-    // 设置分两页：常用 / 高级与诊断（提案：主页不超过一屏）
+    // Disable installed KernelSU modules before late-load: off by default; helps avoid automatic
+    // reboots caused by conflicting modules.
+    // Settings are split into two pages: General / Advanced and diagnostics (proposal: keep the
+    // home page within one screen).
     var settingsTab by rememberSaveable { mutableStateOf(0) }
 
     var hideSuCompat by remember {
@@ -145,22 +149,26 @@ fun SettingsScreen(
     var disableKsuModules by remember {
         mutableStateOf(prefs.getBoolean(KEY_DISABLE_KSU_MODULES, false))
     }
-    // 日志共享方式：引导页写过一次，这里读出来并在改动时回写。
+    // Log-sharing preference: initialized by onboarding, read here, and written back on change.
     var logSharing by remember {
         mutableStateOf(OnboardingPrefs.logSharing(context))
     }
-    // 更新检查：查云端清单 → 有新版本则弹窗 → 交给系统下载器 → 完成后拉起安装器
+    // Update check: query the remote manifest -> prompt if newer version is available ->
+    // use the system downloader -> launch installer when complete.
     var checkingUpdate by remember { mutableStateOf(false) }
     var updateError by remember { mutableStateOf<String?>(null) }
     var pendingRelease by remember { mutableStateOf<UpdateChecker.Release?>(null) }
     var downloadId by remember { mutableStateOf<Long?>(null) }
     val downloadingMsg = stringResource(R.string.update_downloading)
-    // 点击回调里要拼文案，用配置感知的 Resources，避免 lint 的 LocalContextGetResourceValueCall
+    // Use configuration-aware Resources to build text in click callbacks and avoid the
+    // LocalContextGetResourceValueCall lint warning.
     val resources = androidx.compose.ui.platform.LocalResources.current
     val scope = rememberCoroutineScope()
 
-    // 结算上一次下载：查真实状态 → 校验 sha256 → 通过才拉起安装器。
-    // IO 放后台线程，安装回主线程（startActivity 必须在主线程）。
+    // Finalize the previous download: check its actual status -> verify SHA-256 -> launch the
+    // installer only if verification succeeds.
+    // Run I/O in the background and return to the main thread for installation (startActivity
+    // must be called on the main thread).
     suspend fun settleDownload(ctx: android.content.Context): String? {
         val done = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
             UpdateChecker.consumeIfFinished(ctx)
@@ -177,7 +185,8 @@ fun SettingsScreen(
         }
     }
 
-    // 下载完成回调：系统下载器发 ACTION_DOWNLOAD_COMPLETE，拿到完成的那条就拉起安装
+    // Download-completion callback: the system downloader broadcasts ACTION_DOWNLOAD_COMPLETE;
+    // launch the installer for the completed download.
     DisposableEffect(downloadId) {
         val id = downloadId
         if (id == null) {
@@ -188,7 +197,8 @@ fun SettingsScreen(
                     override fun onReceive(ctx: android.content.Context, intent: android.content.Intent) {
                         val done = intent.getLongExtra(android.app.DownloadManager.EXTRA_DOWNLOAD_ID, -1L)
                         if (done == id) {
-                            // 不再"收到广播就直接安装"：统一走结算（查真实状态 → 校验 sha256 → 再决定）
+                            // Do not install immediately on receipt of the broadcast; always
+                            // finalize first (check actual status -> verify SHA-256 -> decide).
                             scope.launch { updateError = settleDownload(context) }
                         }
                     }
@@ -203,29 +213,32 @@ fun SettingsScreen(
         }
     }
 
-    // 回到设置页先结算一次：完成广播只在页面存活时收得到（离开页面/挂后台就丢），
-    // 而下载其实早就结束了 —— 这里补上"回来就查状态"的路径。
+    // Finalize once upon returning to Settings: the completion broadcast is received only while
+    // the page is alive (it is missed after leaving the page or backgrounding the app), even if
+    // the download has already finished. This provides a "check status on return" path.
     LaunchedEffect(Unit) {
         val msg = settleDownload(context)
         if (msg != null) updateError = msg
         if (!UpdateChecker.hasPending(context)) downloadId = null
     }
 
-    // 调试模式：点版本号七下开启（与 Android 开发者选项同一套习惯）
+    // Debug mode: tap the version number seven times to enable (same convention as Android developer options).
     var debugMode by remember { mutableStateOf(prefs.getBoolean(KEY_DEBUG_MODE, false)) }
     var versionTaps by remember { mutableIntStateOf(0) }
     val vm = ServiceLocator.rootViewModel
-    // 文案在组合作用域取好，避免在点击回调里用 context.getString（配置变更时会拿到旧值）
+    // Resolve strings in the composition scope to avoid stale values from context.getString
+    // inside click callbacks after configuration changes.
     val rerunGuideMsg = stringResource(R.string.settings_debug_rerun_onboarding)
     val debugOnMsg = stringResource(R.string.settings_debug_on)
     val testingMsg = stringResource(R.string.settings_debug_testing)
-    // 连点会快过重组，versionTaps 可能超过 DEBUG_TAPS；这里夹紧，提示不会出现负数
+    // Rapid taps may outpace recomposition and make versionTaps exceed DEBUG_TAPS; clamp it so
+    // the prompt never shows a negative number.
     val tapsRemaining = (DEBUG_TAPS - versionTaps).coerceAtLeast(0)
     val tapsLeftMsg = stringResource(R.string.settings_debug_taps_left, tapsRemaining)
-    // 调试项的测试结果就地显示（不弹 Toast），所以放在状态里而不是 Toast 里
+    // Show debug-test results in place instead of a Toast, so keep them in state.
     var debugResult by remember { mutableStateOf<String?>(null) }
     var testing by remember { mutableStateOf(false) }
-    // DirtyFrag 步骤 1（ESP 自收自发）的就地测试状态
+    // In-place test state for DirtyFrag stage 1 (ESP loopback).
     var dfResult by remember { mutableStateOf<String?>(null) }
     var dfTesting by remember { mutableStateOf(false) }
 
@@ -259,12 +272,12 @@ fun SettingsScreen(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        // 优先自建服务器，失败再退 GitHub 镜像
+                        // Prefer the self-hosted server; fall back to the GitHub mirror on failure.
                         val url = latest.url.ifBlank { latest.mirror }
                         val fileName = "RootMyS24-v${latest.versionName}-build${latest.versionCode}.apk"
                         runCatching {
-                                // 目标文件名唯一化在 startDownload 内部做（固定名会撞
-                                // ERROR_FILE_ALREADY_EXISTS，这是第二个 bug 的根因）
+                                // startDownload generates a unique destination filename (a fixed
+                                // name causes ERROR_FILE_ALREADY_EXISTS, the root cause of the second bug).
                                 UpdateChecker.startDownload(context, url, fileName, latest.sha256)
                             }
                             .onSuccess {
@@ -273,8 +286,9 @@ fun SettingsScreen(
                                 updateError = downloadingMsg
                             }
                             .onFailure {
-                                // 以前这里是 getOrElse { -1L }：入队失败被静默吞掉，
-                                // 界面永远停在"下载中"，用户只能看到"点了没反应"
+                                // This used to be getOrElse { -1L }, silently swallowing enqueue
+                                // failures and leaving the UI stuck on "Downloading" with no
+                                // response to user taps.
                                 pendingRelease = null
                                 updateError = resources.getString(
                                     R.string.update_download_failed_start,
@@ -386,7 +400,7 @@ fun SettingsScreen(
                                         ServiceLocator.rootViewModel.setSelinuxPermissive(true)
                                     val msg =
                                         if (code == 0) out.trim().ifEmpty { "Permissive" }
-                                        else "失败($code): " + out.trim().takeLast(120)
+                                        else "Failed ($code): " + out.trim().takeLast(120)
                                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
                             },
@@ -406,7 +420,7 @@ fun SettingsScreen(
                                         ServiceLocator.rootViewModel.setSelinuxPermissive(false)
                                     val msg =
                                         if (code == 0) out.trim().ifEmpty { "Enforcing" }
-                                        else "失败($code): " + out.trim().takeLast(120)
+                                        else "Failed ($code): " + out.trim().takeLast(120)
                                     Toast.makeText(context, msg, Toast.LENGTH_LONG).show()
                                 }
                             },
@@ -571,7 +585,8 @@ fun SettingsScreen(
         if (settingsTab == 1) {
         item {
             SectionLabel(stringResource(R.string.settings_section_about))
-            // 大小圆角分组：2 行 —— 第一行上大圆角，最后一行下大圆角
+            // Grouped with large/small corner radii: two rows, large radius on the first row's
+            // top and the last row's bottom.
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 GroupedRow(
                     index = 0,
@@ -580,14 +595,16 @@ fun SettingsScreen(
                     ListItem(
                         modifier =
                             Modifier.clickable {
-                                // 查自建服务器的版本清单（比 GitHub 稳），有新版本就地下载安装
+                                // Check the self-hosted version manifest (more reliable than
+                                // GitHub) and download/install an update in place if available.
                                 if (checkingUpdate) return@clickable
                                 checkingUpdate = true
                                 updateError = null
                                 scope.launch {
-                                    // rememberCoroutineScope 默认是主线程调度器，而 fetchLatest()
-                                    // 是阻塞式 OkHttp —— 不切 IO 就会抛 NetworkOnMainThreadException
-                                    // （这正是「检查更新」一直失败的根因）。
+                                    // rememberCoroutineScope uses the main-thread dispatcher by
+                                    // default, while fetchLatest() uses blocking OkHttp. Without
+                                    // switching to IO, this throws NetworkOnMainThreadException
+                                    // (the reason "Check for updates" kept failing).
                                     runCatching {
                                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
                                             UpdateChecker.fetchLatest()
@@ -675,7 +692,7 @@ fun SettingsScreen(
         item {
             SectionLabel(stringResource(R.string.settings_section_privacy))
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                // 首次启动问过一次的选择，之后在这里随时能改。
+                // This was asked once on first launch and can be changed here anytime.
                 GroupedRow(index = 0, count = 3) {
                     Column(Modifier.padding(vertical = 12.dp)) {
                         ListItem(
@@ -699,7 +716,7 @@ fun SettingsScreen(
                         }
                     }
                 }
-                // 隐私政策：渲染 assets 里的 privacy.md（与仓库 docs/PRIVACY.md 同一份）。
+                // Privacy policy: render privacy.md from assets (same content as docs/PRIVACY.md).
                 GroupedRow(index = 1, count = 3) {
                     ListItem(
                         modifier = Modifier.clickable { onOpenPrivacy() },
@@ -713,8 +730,9 @@ fun SettingsScreen(
                     ) { Text(stringResource(R.string.settings_privacy_policy)) }
                 }
 
-                // 安装标识：隐私政策里说「设置 → 隐私 能看到」，那它就得在这里，
-                // 不能只藏在点版本号七下才出现的调试分区。
+                // Installation ID: the privacy policy says it is available under Settings ->
+                // Privacy, so it must appear here rather than only in the debug section hidden
+                // behind seven taps on the version number.
                 GroupedRow(index = 2, count = 3) {
                     Column {
                         ListItem(
@@ -738,9 +756,10 @@ fun SettingsScreen(
         }
         }
 
-        // 隐私政策：渲染 assets 里的 privacy.md（与仓库 docs/PRIVACY.md 同一份）。
+        // Privacy policy: render privacy.md from assets (same content as docs/PRIVACY.md).
 
-        // 调试分区只在「点版本号七下」之后出现，普通用户看不到这些危险/诊断入口。
+        // The debug section appears only after seven taps on the version number, keeping these
+        // risky/diagnostic actions hidden from regular users.
         if (debugMode) {
             if (settingsTab == 1) {
             item {
@@ -752,8 +771,9 @@ fun SettingsScreen(
                                 modifier =
                                     Modifier.clickable {
                                         if (testing) return@clickable
-                                        // 结果就地显示，不弹 Toast：诊断信息要能停在那儿慢慢看，
-                                        // Toast 一闪而过还得再点一次才能复现。
+                                        // Show results in place rather than in a Toast: diagnostic
+                                        // information should remain visible for review; a Toast
+                                        // disappears too quickly and requires another run to reproduce.
                                         testing = true
                                         debugResult = testingMsg
                                         scope.launch {
@@ -880,20 +900,21 @@ fun SettingsScreen(
                         else MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier =
                         Modifier.padding(top = 16.dp).clickable {
-                            // 点七下开启调试模式；已开启后再点不再有作用（避免误关）
+                            // Tap seven times to enable debug mode; further taps have no effect
+                            // once enabled (to prevent accidentally disabling it).
                             if (debugMode) return@clickable
                             versionTaps++
                             if (!debugMode && versionTaps >= DEBUG_TAPS) {
-                                // commit() 而不是 apply()：这是用户刚做的选择，
-                                // 紧接着进程被系统杀掉也不能丢
+                                // Use commit() rather than apply(): this is the user's immediate
+                                // choice and must not be lost if the system kills the process.
                                 prefs.edit().putBoolean(KEY_DEBUG_MODE, true).commit()
                                 debugMode = true
-                                // 计数用完即归零：既不会残留成负数，再点也不会重复触发
+                                // Reset the counter when used up: it cannot go negative or trigger again.
                                 versionTaps = 0
                             }
                         },
                 )
-                // 进度就地提示，同样不弹 Toast
+                // Show progress in place rather than in a Toast.
                 if (debugMode) {
                     Text(
                         text = debugOnMsg,
@@ -915,7 +936,7 @@ fun SettingsScreen(
     }
 }
 
-/** 设置页里的一个日志共享单选项（与首次引导页同一组文案）。 */
+/** A log-sharing radio option in Settings (uses the same text as first-launch onboarding). */
 @Composable
 private fun LogSharingOption(
     mode: LogSharing,
@@ -953,11 +974,11 @@ private fun LogSharingOption(
     }
 }
 
-/** 更新检查失败的提示文案：异常消息为空时给个兜底。 */
+/** Update-check failure message, with a fallback if the exception message is empty. */
 private fun friendlyMessage(t: Throwable): String =
     t.message?.takeIf { it.isNotBlank() } ?: t.javaClass.simpleName
 
-/** 分组标题：与 Vector 各页的 section 标题一致的样式。 */
+/** Group title styled consistently with section titles across Vector pages. */
 @Composable
 private fun SectionLabel(title: String) {
     Text(
@@ -969,8 +990,10 @@ private fun SectionLabel(title: String) {
 }
 
 /**
- * 大小圆角分组的行容器：组内第一行上大圆角、最后一行下大圆角、中间行上下收小。
- * 每行独立 Surface（surfaceContainer 底色），行间由调用方 spacing 分隔，不粘连。
+ * Row container with grouped large/small corner radii: large at the top of the first row and
+ * bottom of the last row; smaller on both sides of middle rows.
+ * Each row is a separate Surface (surfaceContainer background), with spacing between rows
+ * supplied by the caller.
  */
 @Composable
 private fun GroupedRow(

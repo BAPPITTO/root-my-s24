@@ -6,11 +6,11 @@ unshare -m sh -c '
   mount --bind /data/local/tmp/ksud-s25u-kdp /system/bin/logcat || { echo mount_failed; exit 11; }
   echo "bind mounted kdp"
   /system/bin/logcat --version
-  # 3.3.0 的 stock ksud 不支持 --ephemeral：它会把管理器拉起来（am start）。
-  # 这里只用假 am 挡掉"自动打开管理器"；**不再移走 /data/adb/modules** ——
-  # 上一版移走 modules 会跳过 KSU 的 module stage，导致 Vector/Zygisk 本开机内
-  # 永远不加载（用户实测：3.2.5 路径软重启可以加载 vector，3.3.0 不行）。
-  # 代价：stage 会照常跑，Vector/Zygisk 自己重启 system_server（一次框架重启）。
+  # Stock ksud 3.3.0 does not support --ephemeral: it launches the manager (am start).
+  # A fake am is used here only to block "automatically open the manager"; **do not move /data/adb/modules anymore** —
+  # moving modules in the previous release skipped the KSU module stage, so Vector/Zygisk would never load during this boot
+  # (user testing found that Vector loads after a soft reboot on the 3.2.5 path, but not on 3.3.0).
+  # Tradeoff: the stage runs normally, and Vector/Zygisk restart system_server themselves (one framework restart).
   mkdir -p /data/local/tmp/w/nowam
   printf "#!/system/bin/sh\nexit 0\n" > /data/local/tmp/w/nowam/am
   chmod 755 /data/local/tmp/w/nowam/am

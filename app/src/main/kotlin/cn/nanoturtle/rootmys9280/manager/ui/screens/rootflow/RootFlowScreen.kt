@@ -51,6 +51,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -68,8 +70,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 免解锁 Root tab 页（Material3 版）：
- * 开始按钮 + 设置卡（自动熄屏/KNOX/导出日志）+ 运行日志（详细/粗略）。
+ * Unlock-free Root tab (Material3):
+ * Start button + settings card (auto screen-off/KNOX/export logs) + run logs (detailed/brief).
  */
 @Composable
 fun RootFlowScreen(
@@ -99,11 +101,13 @@ private fun RootFlowContent(
     onOpenFirmwareSelect: (() -> Unit)? = null,
     onOpenAnnouncements: (() -> Unit)? = null,
 ) {
-    // 公告（announcer）：服务端下发文案，客户端只渲染白名单动作 —— 见 Announcer 顶部约束。
-    // 拉取失败/无公告都当成"没有"，绝不阻塞主页。
+    // Announcements: text comes from the server; the client renders only allowlisted actions.
+    // See the constraints at the top of Announcer. Fetch failures/no announcements are treated
+    // as none; never block the home page.
     val announcerContext = LocalContext.current
     var announcements by remember { mutableStateOf<List<Announcer.Item>>(emptyList()) }
-    // 入口按"服务端还有没有公告"显示，卡片按"未关闭"显示 → 全关掉也不丢入口
+    // Show the entry based on whether the server has announcements and cards based on whether
+    // they are dismissed, so dismissing all of them does not hide the entry.
     var hasAnyAnnouncement by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         val feed = withContext(Dispatchers.IO) { Announcer.feed(announcerContext) }
@@ -111,7 +115,8 @@ private fun RootFlowContent(
         hasAnyAnnouncement = feed.all.isNotEmpty()
     }
 
-    // 一开始跑就直接跳到日志页：主页不再放日志，进度统一在日志页看
+    // Navigate directly to the log page when a run starts: logs are no longer shown on the home
+    // page, and progress is shown in one place.
     val navigator = LocalNavigator.current
     LaunchedEffect(state.busy) {
         if (state.busy) navigator.switchTo(TopLevelRoute.Logs)
@@ -120,28 +125,28 @@ private fun RootFlowContent(
     var exportResult by remember { mutableStateOf<String?>(null) }
     var showAppearance by remember { mutableStateOf(false) }
     var showLanguage by remember { mutableStateOf(false) }
-    // 点状态徽章 → 查看 KernelSU 状态详情（驱动/late-load/ksud/proc/sys/su 探针结果）
+    // Tap the status badge to view KernelSU details (driver/late-load/ksud/proc/sys/su probe results).
     var showKsuDetail by remember { mutableStateOf(false) }
     var donationMilestone by remember { mutableIntStateOf(0) }
-    // 「每次询问」模式下运行结束后是否弹上传提示
+    // Whether to show an upload prompt after a run when the preference is "Ask every time".
     val uploadPrompt by vm.uploadPrompt.collectAsStateWithLifecycle()
-    // 载荷与固件构建不匹配的确认提示（非 null 即弹窗）
+    // Confirmation prompt when payload and firmware build do not match (non-null means show dialog).
     val buildMismatch by vm.buildMismatch.collectAsStateWithLifecycle()
-    // Root 过程中 Shizuku 消失：引导改用无线调试直连
+    // Shizuku disconnected during root: prompt to switch to direct wireless-debugging authorization.
     val shizukuLost by vm.shizukuLost.collectAsStateWithLifecycle()
     val scope = rememberCoroutineScope()
     val context = androidx.compose.ui.platform.LocalContext.current
     val listState = rememberLazyListState()
 
-    // 捐赠里程碑事件：达到 10/25/50/75/100… 次 root 成功时弹出一次
+    // Donation milestone event: shown once after 10/25/50/75/100... successful root operations.
     LaunchedEffect(Unit) {
         vm.donationEvent.collect { count -> donationMilestone = count }
     }
 
-    // 轮询检测 KSU 驱动状态：root 流程可能在页面打开后完成，
-    // 单次检测会漏掉。每 2 秒刷新一次，驱动一加载就显示"已激活"。
+    // Poll KSU driver status: the root flow may finish after the page opens, so a single check
+    // could miss it. Refresh every 2 seconds and show "Activated" as soon as the driver loads.
     LaunchedEffect(Unit) {
-        // 自动申请 Shizuku 权限（未授权时弹系统授权框，幂等）
+        // Request Shizuku permission automatically (shows the system prompt if not authorized; idempotent).
         vm.ensureShizukuPermission()
         vm.refreshKsuStatus()
         vm.refreshKnox()
@@ -213,7 +218,8 @@ private fun RootFlowContent(
         )
     }
 
-    // 构建不匹配：先问一句再跑，避免拿另一个构建的载荷白跑几十轮
+    // Build mismatch: ask before running to avoid wasting dozens of attempts with a payload for
+    // another build.
     buildMismatch?.let { message ->
         AlertDialog(
             onDismissRequest = { vm.dismissBuildMismatch() },
@@ -232,7 +238,7 @@ private fun RootFlowContent(
         )
     }
 
-    // Shizuku 被系统回收：给出可执行的出路，而不是让用户反复点开始
+    // Shizuku reclaimed by the system: provide a recovery path rather than making users tap Start repeatedly.
     if (shizukuLost) {
         AlertDialog(
             onDismissRequest = { vm.dismissShizukuLost() },
@@ -251,8 +257,8 @@ private fun RootFlowContent(
         )
     }
 
-    // 「每次询问」模式：一轮运行结束后弹一次提示，用户决定这次传不传。
-    // 上传在后台协程里做，结果用 Toast 告诉用户，不阻塞界面。
+    // "Ask every time" mode: prompt once after each run and let the user decide whether to upload.
+    // Upload in a background coroutine and report the result with a Toast without blocking the UI.
     if (uploadPrompt) {
         AlertDialog(
             onDismissRequest = { vm.dismissUploadPrompt() },
@@ -290,17 +296,17 @@ private fun RootFlowContent(
             .fillMaxSize(),
     ) {
         item {
-            // Vector 同款完整状态 banner：动态背景 + 品牌 + 状态徽章（呼吸动画）+ 详情行。
-            // 全出血：延伸到屏幕两端，无水平内边距。
+            // Full status banner matching Vector: animated background + branding + breathing
+            // status badge + detail row. Full-bleed to both screen edges with no horizontal padding.
             val ambienceKey by ServiceLocator.settings.headerAmbience.collectAsStateWithLifecycle()
-            // 状态分四档（2026-10 口径）：
-            //   rooted      —— 驱动可用：late-load（越狱）模式下驱动 live 即视为可用，
-            //                  root 由 KernelSU 管理器按 App 授权，不要求 shell su；
-            //                  常规 LKM 下仍要求 su 能拿到 uid=0
-            //   ksuZombie   —— /proc/modules 有 kernelsu 残留但驱动实际不工作（late-load 失败）
-            //   ksuLoaded   —— 驱动在内核里但不满足 rooted 条件（常规 LKM 且 su 不可用）
-            //   都不是      —— 未激活
-            // 各值都在 refreshKsuStatus() 里实测得出；点徽章可看详情。
+            // Four status levels (as of 2026-10):
+            //   rooted      -- driver available: in late-load (jailbreak) mode, a live driver is
+            //                  sufficient; root is granted per app by the KernelSU manager, so
+            //                  shell su is not required. Regular LKM still requires su to return uid=0.
+            //   ksuZombie   -- kernelsu remains in /proc/modules but the driver is not working (late-load failed).
+            //   ksuLoaded   -- driver is in the kernel but rooted conditions are not met (regular LKM and su unavailable).
+            //   neither     -- not activated.
+            // Values are measured by refreshKsuStatus(); tap the badge to see details.
             val tone: StatusTone =
                 when {
                     state.busy -> StatusTone.Neutral
@@ -345,16 +351,16 @@ private fun RootFlowContent(
                 AnnouncerCard(
                     items = announcements,
                     onOpenAll = onOpenAnnouncements,
-                    // 主页持久显示；点任意一条 → 进公告详情页看全文
+                    // Persist on the home page; tap an item to view the full announcement.
                     onOpenItem = { onOpenAnnouncements?.invoke() },
-                    // 叉叉：关掉这一条（本地记住 id）。区块入口不随之为空而消失
+                    // X: dismiss this entry (ID remembered locally). The section entry remains visible.
                     onDismiss = { item ->
                         announcements = announcements.filterNot { it.id == item.id }
                         Announcer.dismiss(announcerContext, item.id)
                     },
                     onOpenLink = { url ->
-                        // url 已在 Announcer.safeLink 里过了一遍 http/https 白名单，
-                        // 这里再包 runCatching：设备上没有浏览器也不该崩。
+                        // The URL already passed Announcer.safeLink's http/https allowlist;
+                        // still wrap in runCatching so the app does not crash if no browser is installed.
                         runCatching {
                             announcerContext.startActivity(
                                 android.content.Intent(
@@ -366,7 +372,7 @@ private fun RootFlowContent(
                     },
                     onAction = { item ->
                         when (item.action) {
-                            // 白名单动作：只认这里列出的，未知动作什么都不做
+                            // Allowlisted actions only; unknown actions do nothing.
                             Announcer.Action.OPEN_ABOUT -> onGoAbout?.invoke()
                             Announcer.Action.DISMISS -> {
                                 announcements = announcements.filterNot { it.id == item.id }
@@ -380,7 +386,8 @@ private fun RootFlowContent(
         }
 
         item {
-            // 固件卡：卡片序列第一张 —— 上方大圆角，下方有授权卡 → 下圆角收小
+            // Firmware card: first in the sequence—large top corners; smaller bottom corners
+            // because the authorization card follows.
             Card(
                 modifier = Modifier
                     .padding(start = 16.dp, end = 16.dp, top = 16.dp)
@@ -388,14 +395,14 @@ private fun RootFlowContent(
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomStart = 4.dp, bottomEnd = 4.dp),
             ) {
                 Column(Modifier.padding(16.dp)) {
-                    // 目标系统版本选择（入口卡片 → 独立选择 Activity）
+                    // Target system-version selection (entry card -> standalone selection Activity).
                     Text(
                         text = stringResource(R.string.rootflow_firmware_label),
                         style = MaterialTheme.typography.labelLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     Spacer(Modifier.height(4.dp))
-                    // 当前选择的版本摘要，点击进入独立选择页
+                    // Summary of the selected version; tap to open the standalone selection page.
                     val selectedVersion = firmwareVersion
                     Row(
                         modifier = Modifier
@@ -498,7 +505,8 @@ private fun RootFlowContent(
         }
 
         item {
-            // 授权卡：序列中间 —— 上下圆角都收小（上方固件卡、下方设置卡）
+            // Authorization card: middle of the sequence, with smaller top and bottom corners
+            // (firmware card above, settings card below).
             AuthCard(
                 vm = vm,
                 state = state,
@@ -507,7 +515,8 @@ private fun RootFlowContent(
         }
 
         item {
-            // 设置卡：序列倒数第二 —— 上圆角收小，下方日志标题 → 下圆角也收小
+            // Settings card: second-to-last, with smaller top corners and smaller bottom corners
+            // because the log title follows.
             SettingsCard(
                 vm = vm,
                 state = state,
@@ -534,10 +543,11 @@ private fun AuthCard(
 ) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
-    // 预先读取静态资源字符串（在 composable 内可随配置变化自动更新）
+    // Read static string resources in advance (they update with configuration changes in the composable).
     val noNotificationPermissionText = stringResource(R.string.notification_adb_pairing_no_permission)
     val method = vm.authMethod
-    // 无线调试授权是否启用（设置页开关，默认关闭）：关闭时主页不显示任何无线调试控件
+    // Whether wireless-debugging authorization is enabled (Settings switch, off by default);
+    // hide all wireless-debugging controls on the home page when disabled.
     val adbEnabled by vm.adbWirelessEnabled.collectAsStateWithLifecycle()
     val effectiveMethod = if (adbEnabled) method else RootViewModel.AuthMethod.SHIZUKU
     var host by remember { mutableStateOf("") }
@@ -548,7 +558,7 @@ private fun AuthCard(
     var pairing by remember { mutableStateOf(false) }
     var paired by remember { mutableStateOf(false) }
     var pairError by remember { mutableStateOf<String?>(null) }
-    // Android 13+ 通知权限：拒绝后再次点击会直接进系统设置
+    // Android 13+ notification permission: after denial, another tap opens system settings directly.
     val requestNotificationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { granted ->
@@ -562,7 +572,7 @@ private fun AuthCard(
 
     Card(
         modifier = modifier.padding(top = 8.dp).fillMaxWidth(),
-        shape = RoundedCornerShape(4.dp),
+        shape = MaterialTheme.shapes.medium,
     ) {
         Column(Modifier.padding(horizontal = 16.dp)) {
             Text(
@@ -572,7 +582,7 @@ private fun AuthCard(
                 modifier = Modifier.padding(top = 10.dp),
             )
 
-            // 授权方式选择：Shizuku / 无线调试（无线调试仅在设置页开启后显示）
+            // Authorization method: Shizuku / wireless debugging (the latter appears only when enabled in Settings).
             Row(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -622,7 +632,7 @@ private fun AuthCard(
                 }
             }
 
-            // 无线调试模式下：配对 + 连接（仅在设置页开启后显示）
+            // Wireless-debugging mode: pairing + connection (shown only when enabled in Settings).
             if (adbEnabled && effectiveMethod == RootViewModel.AuthMethod.ADB_WIRELESS) {
                 HorizontalDivider(Modifier.padding(vertical = 6.dp))
                 val connected = AdbWirelessController.isConnected()
@@ -638,9 +648,10 @@ private fun AuthCard(
                     color = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 )
 
-                // ---- 配对区（未连接时显示）----
+                // ---- Pairing section (shown when disconnected) ----
                 if (!connected) {
-                    // 通知配对：mDNS 自动发现 + 通知输入配对码（Android 11+）
+                    // Notification pairing: discover with mDNS and enter the pairing code in a
+                    // notification (Android 11+).
                     if (AdbPairingFlow.isAvailable()) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
@@ -655,7 +666,7 @@ private fun AuthCard(
                             androidx.compose.material3.Button(
                                 onClick = {
                                     pairError = null
-                                    // Android 13+ 先请求通知权限，授权后再启动配对
+                                    // On Android 13+, request notification permission before starting pairing.
                                     val granted = Build.VERSION.SDK_INT < 33 ||
                                         NotificationManagerCompat.from(context).areNotificationsEnabled()
                                     if (granted) {
@@ -683,7 +694,7 @@ private fun AuthCard(
                         HorizontalDivider(Modifier.padding(vertical = 6.dp))
                     }
 
-                    // 手动配对：配对码输入
+                    // Manual pairing: enter the pairing code.
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -708,9 +719,10 @@ private fun AuthCard(
                         Spacer(Modifier.width(8.dp))
                         androidx.compose.material3.OutlinedTextField(
                             value = pairCode,
-                            onValueChange = { pairCode = it },
+                            onValueChange = { pairCode = it.filter { ch -> ch in '0'..'9' }.take(6) },
                             label = { Text(stringResource(R.string.rootflow_auth_adb_pair_code)) },
                             singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
                             enabled = !connecting && !pairing,
                             modifier = Modifier.weight(1f),
                         )
@@ -739,7 +751,7 @@ private fun AuthCard(
                         }
                     }
 
-                    // 连接区（IP 已在上方 + 连接端口 + 连接按钮）
+                    // Connection section (IP above + connection port + Connect button).
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -822,13 +834,7 @@ private fun SettingsCard(
         modifier = modifier
             .padding(top = 8.dp)
             .fillMaxWidth(),
-        // 日志区从主页移走后，设置卡成为卡片序列的最后一张 → 下角恢复大圆角
-        shape = RoundedCornerShape(
-            topStart = 4.dp,
-            topEnd = 4.dp,
-            bottomStart = 20.dp,
-            bottomEnd = 20.dp,
-        ),
+        shape = MaterialTheme.shapes.medium,
     ) {
         Column(Modifier.padding(horizontal = 16.dp)) {
             Row(

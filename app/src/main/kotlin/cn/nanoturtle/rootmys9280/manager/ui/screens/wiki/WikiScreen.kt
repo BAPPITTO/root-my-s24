@@ -34,16 +34,18 @@ import androidx.compose.ui.unit.dp
 import cn.nanoturtle.rootmys9280.manager.R
 
 /**
- * 必读指南：临时 Root 的原理、重启即恢复、以及会导致变砖的误操作。
+ * Required guide: how temporary root works, how reboot restores the device, and mistakes that
+ * could brick it.
  *
- * 同一个内容有两个入口——首次启动引导时强制展示一次，之后随时可从「关于」页再看。
- * 因此正文拆成 [WikiContent]（纯内容、可嵌进任何容器），
- * [WikiScreen] 只是给它套一个带返回按钮的页面壳。
+ * The same content has two entry points: shown once during first-launch onboarding and available
+ * anytime from the About page. The body is therefore split into [WikiContent] (content only,
+ * embeddable in any container), while [WikiScreen] adds a page shell with a Back button.
  */
 @Composable
 fun WikiScreen(onNavigateBack: () -> Unit) {
-    // 与 Donate 等详情页一致：自己起一个 Scaffold 拿 innerPadding，
-    // 否则 edge-to-edge 下标题会被状态栏压住、末段内容会被三大金刚导航栏挡住。
+    // As with detail pages such as Donate, create a Scaffold and use its innerPadding; otherwise,
+    // edge-to-edge layout lets the status bar cover the title and the three-button navigation
+    // bar cover the final content.
     Scaffold(
         topBar = {
             CenterAlignedTopAppBar(
@@ -67,13 +69,13 @@ fun WikiScreen(onNavigateBack: () -> Unit) {
                     .padding(horizontal = 16.dp),
             contentPadding = PaddingValues(bottom = 24.dp),
         ) {
-            // 标题已在 TopAppBar 上，正文里就不再重复一遍
+            // The title is already in the TopAppBar, so do not repeat it in the body.
             item { WikiContent(showHeader = false) }
         }
     }
 }
 
-/** 指南正文本体（不含页面壳），供引导页与独立页面共用。 */
+/** Guide content without the page shell, shared by onboarding and the standalone page. */
 @Composable
 fun WikiContent(modifier: Modifier = Modifier, showHeader: Boolean = true) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -85,7 +87,8 @@ fun WikiContent(modifier: Modifier = Modifier, showHeader: Boolean = true) {
             )
         }
 
-        // 1. 临时 root 不等于解锁 bootloader —— 这是最多人误解的一点，放最前面。
+        // 1. Temporary root is not the same as unlocking the bootloader—the most common
+        // misunderstanding, so put it first.
         WikiCard(
             icon = Icons.Rounded.LockOpen,
             title = stringResource(R.string.wiki_temp_title),
@@ -96,7 +99,7 @@ fun WikiContent(modifier: Modifier = Modifier, showHeader: Boolean = true) {
 
         Spacer(Modifier.height(8.dp))
 
-        // 2. 重启即恢复，说明它是可逆的。
+        // 2. Reboot restores the device, making this reversible.
         WikiCard(
             icon = Icons.Rounded.RestartAlt,
             title = stringResource(R.string.wiki_reboot_title),
@@ -107,7 +110,7 @@ fun WikiContent(modifier: Modifier = Modifier, showHeader: Boolean = true) {
 
         Spacer(Modifier.height(8.dp))
 
-        // 3. 警告：把 KSU 永久装进系统后重启变砖的坑。
+        // 3. Warning: permanently installing KSU into the system can brick the device on reboot.
         WikiCard(
             icon = Icons.Rounded.Warning,
             title = stringResource(R.string.wiki_warn_title),
@@ -118,7 +121,7 @@ fun WikiContent(modifier: Modifier = Modifier, showHeader: Boolean = true) {
 
         Spacer(Modifier.height(8.dp))
 
-        // 4. 使用步骤。
+        // 4. Usage steps.
         WikiCard(
             icon = Icons.Rounded.Checklist,
             title = stringResource(R.string.wiki_steps_title),
@@ -138,7 +141,7 @@ fun WikiContent(modifier: Modifier = Modifier, showHeader: Boolean = true) {
     }
 }
 
-/** 指南里的一个板块：图标 + 标题 + 正文，整块一个圆角容器。 */
+/** One guide section: icon + title + body, all in one rounded container. */
 @Composable
 private fun WikiCard(
     icon: ImageVector,

@@ -37,33 +37,38 @@ import kotlinx.coroutines.flow.first
 import cn.nanoturtle.rootmys9280.manager.logI
 import cn.nanoturtle.rootmys9280.manager.logW
 
-/** 图案淡入/缩放时长。放行闸门时图案必须已经画完，否则会出现"半张图"闪一下。 */
+/** Logo fade/scale duration. The logo must be fully drawn when the gate opens, or a partial
+ * image briefly flashes. */
 private const val ART_MS = 320L
 
-/** 最短停留：与 daemon 握手**并行**计时，不再串行相加。 */
+/** Minimum display time; timed **in parallel** with the daemon handshake rather than added sequentially. */
 private const val MIN_SPLASH_MS = 320L
 
 /**
- * 寄生模式（被注入到 com.android.shell）下等 daemon binder 的上限。
+ * Maximum wait for the daemon binder in parasitic mode (injected into com.android.shell).
  *
- * 那种模式确实有 daemon 会来握手，值得等一段；但仍然从原来的 2500ms 压到 1200ms。
+ * A daemon does connect in that mode, so waiting briefly is worthwhile; still reduced from the
+ * original 2500ms to 1200ms.
  */
 private const val DAEMON_TIMEOUT_MS = 1_200L
 
 /**
- * 独立进程（用户点图标启动，免解锁流程走 Shizuku/无线调试）下的等待窗口。
+ * Wait window for an independent process (launched from the app icon; the unlock-free flow uses
+ * Shizuku/wireless debugging).
  *
- * 实测：这种启动**根本不会有 daemon binder 到来**，闸门却每次都等满上限——
- * 真机日志 `splash: handoff after 1202ms` 就是撞在 1200ms 上限上的结果，
- * 这才是"开 App 慢"的主因。binder 是 StateFlow，真晚到了顶栏也会自己更新，
- * 所以这里只留一个很短的窗口，够 KernelSU 挂钩子用即可。
+ * Testing shows this launch mode **never receives a daemon binder**, yet the gate waited the
+ * full timeout every time. The device log `splash: handoff after 1202ms` confirms it hit the
+ * 1200ms limit; this was the main cause of slow app startup. The binder is a StateFlow, so the
+ * top bar updates itself if it arrives later. Keep only a brief window here, enough for KernelSU
+ * to install its hook.
  */
 private const val BINDER_WINDOW_MS = 400L
 
 /**
- * 当前是否运行在寄生进程里（被注入 com.android.shell）而不是独立进程。
+ * Whether the app is currently running as a parasitic process (injected into com.android.shell)
+ * rather than an independent process.
  *
- * 两种模式的握手预期完全不同，所以不能用同一个等待窗口。
+ * The expected handshake differs completely between the two modes, so they cannot use the same wait window.
  */
 private fun isParasiticProcess(): Boolean = runCatching {
     val pkg = ServiceLocator.context.packageName
@@ -76,19 +81,21 @@ private fun isParasiticProcess(): Boolean = runCatching {
     name != pkg
 }.getOrDefault(false)
 
-/** 闸门放行时的交叉淡出时长。 */
+/** Crossfade duration when the gate opens. */
 private const val CROSSFADE_MS = 220
 
 /**
  * The Winged Victory, fading and scaling in — Vector, from *Victoria*.
  *
- * 交棒条件 = 「图案至少完整显示一次」**且**「binder 已就绪（或等满上限）」。
+ * Handoff condition = **both** "logo shown fully at least once" and "binder ready (or timeout reached)".
  *
- * 两者**并行**计时：以前是握手完再 delay(800)，每次开 App 都固定多付 800ms，
- * 叠加 2.5s 的上限后最坏要 3.3 秒才见到界面（用户反馈"splash 太慢"就是这个）。
- * 图案时长压到 [ART_MS] 后，放行那一刻图案已经画完，不会露出半张图。
+ * Time both **in parallel**: previously, the app delayed 800ms after the handshake, adding a
+ * fixed 800ms to every launch. Combined with a 2.5s timeout, the worst case took 3.3s to show
+ * the UI (the reported "slow splash" issue). With the logo duration reduced to [ART_MS], it is
+ * fully drawn when the gate opens.
  *
- * binder 晚到不会导致状态错乱：顶栏订阅的是 StateFlow，binder 到达后自己会更新。
+ * A late binder does not cause inconsistent state: the top bar subscribes to StateFlow and
+ * updates when the binder arrives.
  */
 @Composable
 fun SplashGate(content: @Composable () -> Unit) {
@@ -97,10 +104,11 @@ fun SplashGate(content: @Composable () -> Unit) {
     LaunchedEffect(Unit) {
         val startAt = SystemClock.elapsedRealtime()
         coroutineScope {
-            // 图案至少完整显示一次
+            // Show the logo fully at least once.
             launch { delay(MIN_SPLASH_MS) }
-            // 与图案并行地等 binder，等不到就先放行。
-            // 窗口按进程模式取：寄生模式有 daemon 会来；独立进程基本等不到，短窗即可。
+            // Wait for the binder in parallel with the logo; open the gate if it does not arrive.
+            // Select the timeout by process mode: a daemon connects in parasitic mode, but is
+            // unlikely in an independent process, so a short window is enough.
             val window = if (isParasiticProcess()) DAEMON_TIMEOUT_MS else BINDER_WINDOW_MS
             launch {
                 val bound = withTimeoutOrNull(window) { ServiceLocator.service.first { it != null } }

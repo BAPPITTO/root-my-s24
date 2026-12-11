@@ -22,25 +22,27 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 无线调试通知配对流程：弹出通知 → 输入配对码 → 自动配对 → 自动连接。
+ * Wireless-debugging notification pairing: show notification -> enter pairing code ->
+ * pair automatically -> connect automatically.
  *
- * 交互流程（与 Shizuku 一致，但寄生式架构下用 Activity 而非 Service 接收 RemoteInput）：
- * 1. 用户点授权卡片的「通知配对」按钮
- * 2. mDNS 搜索 `_adb-tls-pairing._tcp`（本机配对端口），发「搜索中」通知
- * 3. 找到端口 → 更新通知，带 RemoteInput action（通知上输入 6 位配对码）
- * 4. 用户输入 → PendingIntent 送 MainActivity → 回调本 flow → 配对执行
- * 5. 配对成功 → 自动 mDNS 发现连接端口并 connect（39xxx）
- * 6. 结果通知（成功/失败）
+ * Interaction flow (same as Shizuku, but this parasitic architecture receives RemoteInput in
+ * an Activity rather than a Service):
+ * 1. User taps "Pair via notification" on the authorization card.
+ * 2. Search mDNS for `_adb-tls-pairing._tcp` (the local pairing port) and show a "Searching" notification.
+ * 3. Port found -> update the notification with a RemoteInput action (enter the 6-digit pairing code).
+ * 4. User enters the code -> PendingIntent sends it to MainActivity -> this flow handles it and pairs.
+ * 5. Pairing succeeds -> discover the connect port via mDNS and connect automatically (39xxx).
+ * 6. Show a result notification (success/failure).
  *
- * 所有通知基于同一个 ID 更新，避免通知栏堆积。
+ * All notifications use the same ID to avoid cluttering the notification shade.
  */
-@SuppressLint("NewApi", "MissingPermission", "StaticFieldLeak")  // API 30/权限/静态引用均已在入口处处理（AdbMdns 用 applicationContext）
+@SuppressLint("NewApi", "MissingPermission", "StaticFieldLeak")  // API 30, permissions, and static references are handled at entry (AdbMdns uses applicationContext).
 object AdbPairingFlow {
 
     init {
-        // 与 Shizuku 相同：解除 hidden API 限制。
-        // Conscrypt.exportKeyingMaterial 属 blocked 级 hidden API，不豁免则反射调用
-        // 被拒（NoSuchMethodException），SPAKE2 配对无法完成。
+        // Same as Shizuku: lift hidden API restrictions.
+        // Conscrypt.exportKeyingMaterial is a blocked-level hidden API; without the exemption,
+        // reflection is rejected (NoSuchMethodException) and SPAKE2 pairing cannot complete.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
             try {
                 org.lsposed.hiddenapibypass.HiddenApiBypass.setHiddenApiExemptions("")
@@ -57,7 +59,7 @@ object AdbPairingFlow {
     private const val STOP_REQUEST = 103
     private const val SEARCH_TIMEOUT_MS = 15_000L
 
-    /** 单次 SPAKE2 配对的整体超时：覆盖 TLS 握手 + 密钥交换 + PeerInfo 交换。 */
+    /** Overall timeout for one SPAKE2 pairing attempt, covering TLS handshake + key exchange + PeerInfo exchange. */
     private const val PAIR_TIMEOUT_MS = 20_000L
     private const val KEY_REMOTE_INPUT = "pairing_code"
     private const val EXTRA_PORT = "adb_pair_port"
@@ -67,9 +69,10 @@ object AdbPairingFlow {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     /**
-     * 诊断日志出口：由 RootViewModel 注入，把配对流程的关键节点写进 App 运行日志。
-     * 此前只有 logcat（用户侧完全不可见），导致「输完配对码没反应」这类问题
-     * 在用户上传的日志里查不到任何痕迹。注入方负责切到主线程。
+     * Diagnostic log sink injected by RootViewModel to write key pairing-flow events to the
+     * app's run log. Previously these were available only in logcat (invisible to users), so
+     * issues such as "nothing happens after entering the pairing code" left no trace in uploaded
+     * logs. The caller is responsible for switching to the main thread.
      */
     @Volatile
     private var logger: ((String) -> Unit)? = null
@@ -89,19 +92,20 @@ object AdbPairingFlow {
     private var searching = false
     private var paired = false
 
-    // ---- 对外 API ----
+    // ---- Public API ----
 
     /**
-     * 开始通知配对流程：创建通知渠道 → mDNS 搜索配对端口 → 发通知。
-     * 由 AuthCard 的「通知配对」按钮触发。
-     * 无线调试的 mDNS 服务是 Android 11+（API 30）功能，旧系统回退手动配对。
-     * @return null=已开始；非 null=失败原因（如通知权限未开启）
+     * Start notification pairing: create the notification channel -> discover the pairing port
+     * via mDNS -> show a notification. Triggered by the "Pair via notification" button on AuthCard.
+     * Wireless-debugging mDNS is an Android 11+ (API 30) feature; older systems fall back to
+     * manual pairing.
+     * @return null if started; otherwise, the reason for failure (e.g. notification permission is disabled)
      */
     fun startSearch(context: Context): String? {
         if (searching) return null
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return "Android 11+ required"
-        // Android 13+：POST_NOTIFICATIONS 未授予时 notify() 会静默丢弃，
-        // 必须显式检查并引导用户去系统设置开启。
+        // Android 13+: notify() silently drops notifications without POST_NOTIFICATIONS,
+        // so explicitly check and direct the user to enable it in system settings.
         if (Build.VERSION.SDK_INT >= 33 && !NotificationManagerCompat.from(context).areNotificationsEnabled()) {
             return context.getString(R.string.notification_adb_pairing_no_permission)
         }
@@ -109,7 +113,8 @@ object AdbPairingFlow {
         return null
     }
 
-    /** 启动 mDNS 搜索（权限已校验）。配对失败端口失效时也用它重启。 */
+    /** Start mDNS discovery (permissions already checked). Also used to restart after pairing
+     * fails because the port is no longer valid. */
     private fun beginSearch(context: Context) {
         searching = true
         paired = false
@@ -117,64 +122,71 @@ object AdbPairingFlow {
 
         createChannel(context)
         notifySearching(context)
-        diag("开始 mDNS 搜索配对端口（${AdbMdns.TLS_PAIRING}）")
+        diag("Starting mDNS discovery for pairing port (${AdbMdns.TLS_PAIRING})")
 
         mdnsPair = AdbMdns(context, AdbMdns.TLS_PAIRING) { _, port ->
             if (port <= 0) return@AdbMdns
             pairPort = port
-            diag("mDNS 发现配对端口 $port → 弹出输入配对码通知")
+            diag("mDNS found pairing port $port -> showing pairing-code notification")
             notifyInputCode(context, port)
         }.also {
             it.setOnError { msg ->
-                diag("mDNS 发现失败：$msg")
+                diag("mDNS discovery failed: $msg")
                 notifySearchError(context, msg)
             }
             it.setOnDiag { msg -> diag(msg) }
         }
         mdnsPair?.start()
 
-        // 兜底：长时间没发现服务时更新通知提示（可能是无线调试没开/不在同一网络）
+        // Fallback: update the notification if no service is found for a while
+        // (wireless debugging may be off or devices may be on different networks).
         scope.launch {
             delay(SEARCH_TIMEOUT_MS)
             if (searching && pairPort <= 0) {
-                diag("mDNS 搜索超时（${SEARCH_TIMEOUT_MS / 1000}s 未发现配对服务）")
+                diag("mDNS discovery timed out (no pairing service found in ${SEARCH_TIMEOUT_MS / 1000}s)")
                 notifySearchTimeout(context)
             }
         }
     }
 
-    /** 通知配对是否可用（Android 11+）。 */
+    /** Whether notification pairing is available (Android 11+). */
     fun isAvailable(): Boolean = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R
 
-    /** 停止搜索并移除通知。 */
+    /** Stop discovery and remove the notification. */
     fun stopSearch(context: Context) {
-        if (!searching) return
         searching = false
         mdnsPair?.stop()
         mdnsConnect?.stop()
         mdnsPair = null
         mdnsConnect = null
+        pairPort = -1
         NotificationManagerCompat.from(context).cancel(NOTIFICATION_ID)
     }
 
     /**
-     * 由 MainActivity 在收到 RemoteInput 结果时调用。
-     * 用户在通知上输入配对码后，系统把结果通过 PendingIntent 送到 MainActivity，
-     * MainActivity 读取后转发到这里。
+     * Called by MainActivity when it receives RemoteInput results.
+     * After the user enters a pairing code in the notification, the system sends the result to
+     * MainActivity through a PendingIntent; MainActivity reads it and forwards it here.
      */
     fun onPairCodeReceived(context: Context, code: String, port: Int) {
-        // 注意：searching / pairPort 是 object 成员。App 进程一旦被回收重启，
-        // 这两个状态全部归零；此时如果 EXTRA_PORT 也没带过来，旧代码会静默 return，
-        // 用户看到的就是「输完配对码毫无反应」。所以这里把每个放弃分支都记进诊断日志，
-        // 且只要拿到任一个有效端口就继续走（不依赖 searching）。
+        val normalizedCode = code.filter { it in '0'..'9' }
+        if (normalizedCode.length != 6) {
+            diag("Pairing cancelled: code must be 6 digits (received ${code.length} characters)")
+            notifyResult(context, false, "pairing code must be 6 digits")
+            return
+        }
+        // Note: searching / pairPort are object members. If Android reclaims and restarts the
+        // app process, both states reset. If EXTRA_PORT is also missing, the old code returned
+        // silently, so users saw no response after entering a pairing code. Log every cancellation
+        // path here, and continue whenever either valid port is available (do not depend on searching).
         val actualPort = if (port > 0) port else pairPort
-        diag("收到配对码：codeLen=${code.length} 携带端口=$port 回退端口=$pairPort 搜索中=$searching 实际端口=$actualPort")
+        diag("Received pairing code: codeLen=${code.length} suppliedPort=$port fallbackPort=$pairPort searching=$searching actualPort=$actualPort")
         if (actualPort <= 0) {
-            diag("放弃配对：没有可用端口（mDNS 未发现且 intent 未携带端口）")
+            diag("Pairing cancelled: no available port (mDNS found none and intent supplied no port)")
             return
         }
         if (code.isBlank()) {
-            diag("放弃配对：配对码为空")
+            diag("Pairing cancelled: pairing code is empty")
             return
         }
 
@@ -184,62 +196,69 @@ object AdbPairingFlow {
 
         scope.launch {
             val key = AdbWirelessController.getAdbKey()
+                ?: run {
+                    AdbWirelessController.init(java.io.File(context.filesDir, "adb"))
+                    AdbWirelessController.getAdbKey()
+                }
             if (key == null) {
-                diag("配对失败：ADB 密钥未初始化")
+                diag("Pairing failed: ADB key is not initialized")
                 notifyResult(context, false, "key not initialized")
                 return@launch
             }
-            diag("开始 SPAKE2 配对：127.0.0.1:$actualPort")
+            diag("Starting SPAKE2 pairing: 127.0.0.1:$actualPort")
             val success = try {
-                // 整体加超时兜底：SPAKE2/TLS 任一步骤静默卡住时也能给出失败反馈，
-                // 而不是让用户看到「没下文」。客户端内部另有 connect/IO 超时。
+                // Add an overall timeout so a silent stall in any SPAKE2/TLS step results in
+                // failure feedback instead of leaving the user with no response. The client
+                // also has internal connect/I/O timeouts.
                 kotlinx.coroutines.withTimeout(PAIR_TIMEOUT_MS) {
-                    // 配对固定连回环地址：adbd 的配对服务绑定 127.0.0.1（本机场景），
-                    // mDNS 广播的局域网 IP 上并没有监听（会 ECONNREFUSED）。
-                    // 与 Shizuku AdbPairingService.onInput 的 `host = "127.0.0.1"` 一致。
-                    // 客户端内部会依次尝试 127.0.0.1 / ::1 / mDNS host。
-                    AdbPairingClient("127.0.0.1", actualPort, code.trim(), key).use { client ->
+                    // Pair over loopback: in this local-device scenario, adbd's pairing service
+                    // binds to 127.0.0.1 and does not listen on the LAN IP advertised via mDNS
+                    // (which would return ECONNREFUSED). This matches
+                    // Shizuku AdbPairingService.onInput's `host = "127.0.0.1"`.
+                    // The client tries 127.0.0.1 / ::1 / mDNS host in sequence.
+                    AdbPairingClient("127.0.0.1", actualPort, normalizedCode, key).use { client ->
                         client.start()
                     }
                 }
             } catch (t: java.net.ConnectException) {
-                // 端口失效：配对窗口已过期，或用户重新点了「使用配对码配对设备」端口已变。
-                // 自动重启搜索，适配新端口，而不是让用户卡在「配对码错误」。
-                diag("配对端口已失效（ECONNREFUSED），自动重启搜索")
+                // Port is invalid: the pairing window expired or the user reopened "Pair device
+                // with pairing code", changing the port. Restart discovery for the new port
+                // instead of leaving the user stuck with a misleading "incorrect pairing code".
+                diag("Pairing port is no longer valid (ECONNREFUSED); restarting discovery automatically")
                 Log.w(TAG, "pair port expired (ECONNREFUSED), restarting search", t)
                 notifyPairingExpired(context)
                 beginSearch(context)
                 return@launch
             } catch (t: kotlinx.coroutines.TimeoutCancellationException) {
-                diag("配对超时（${PAIR_TIMEOUT_MS / 1000}s 内未完成 SPAKE2 握手）")
+                diag("Pairing timed out (SPAKE2 handshake did not complete within ${PAIR_TIMEOUT_MS / 1000}s)")
                 notifyResult(context, false, "pair timeout")
                 return@launch
             } catch (t: Throwable) {
-                diag("配对异常：${t.javaClass.simpleName}: ${t.message}")
+                diag("Pairing error: ${t.javaClass.simpleName}: ${t.message}")
                 Log.w(TAG, "pair failed", t)
                 false
             }
             if (success) {
                 paired = true
-                diag("配对成功 → 开始发现连接端口")
+                diag("Pairing succeeded -> discovering connect port")
                 notifyResult(context, true, null)
-                // 配对成功 → 自动发现连接端口并连接
+                // Pairing succeeded -> discover the connect port and connect automatically.
                 findAndConnect(context)
             } else {
-                diag("配对失败：配对码错误或协议不匹配")
+                diag("Pairing failed: incorrect pairing code or protocol mismatch")
                 notifyResult(context, false, "pairing code is wrong")
             }
         }
     }
 
-    /** 配对成功后自动发现连接端口 */
+    /** Automatically discover the connect port after successful pairing. */
     private fun findAndConnect(context: Context) {
         mdnsConnect = AdbMdns(context, AdbMdns.TLS_CONNECT) { _, port ->
             if (port <= 0) return@AdbMdns
             mdnsConnect?.stop()
             mdnsConnect = null
             scope.launch {
-                // 连接同样走回环地址（adbd 在本机监听 39xxx 连接端口）
+                // Connect over loopback as well (adbd listens on the local 39xxx connection port).
                 AdbWirelessController.connect("127.0.0.1", port)
                 notifyResult(context, AdbWirelessController.isConnected(), null)
             }
@@ -247,7 +266,7 @@ object AdbPairingFlow {
         mdnsConnect?.start()
     }
 
-    // ---- 通知 ----
+    // ---- Notifications ----
 
     private fun createChannel(context: Context) {
         val channel = NotificationChannel(
@@ -262,9 +281,10 @@ object AdbPairingFlow {
     }
 
     /**
-     * 前台服务通知：PairingReplyService 经 [PendingIntent.getForegroundService] 启动后
-     * 必须在 5 秒内 startForeground，否则系统抛 ANR/崩溃。复用配对通知 ID，
-     * 用户看到的仍是同一条通知，不会多出一条。
+     * Foreground-service notification: after PairingReplyService is started through
+     * [PendingIntent.getForegroundService], it must call startForeground within 5 seconds or the
+     * system raises an ANR/crash. Reuse the pairing notification ID so the user sees the same
+     * notification rather than an additional one.
      */
     fun foregroundNotification(context: Context): android.app.Notification {
         createChannel(context)
@@ -276,7 +296,7 @@ object AdbPairingFlow {
             .build()
     }
 
-    /** 前台服务通知 ID（与配对通知共用，避免通知栏出现两条）。 */
+    /** Foreground-service notification ID (shared with pairing to avoid a second notification). */
     const val FOREGROUND_ID = NOTIFICATION_ID
 
     private fun notifySearching(context: Context) {
@@ -303,7 +323,8 @@ object AdbPairingFlow {
         }
     }
 
-    /** 配对端口失效（窗口过期/重新点配对码）时提示，随后自动重启搜索。 */
+    /** Notify the user if the pairing port expires or changes after reopening the pairing-code
+     * screen, then restart discovery automatically. */
     private fun notifyPairingExpired(context: Context) {
         try {
             val notification = NotificationCompat.Builder(context, CHANNEL_ID)
@@ -351,14 +372,15 @@ object AdbPairingFlow {
             val remoteInput = RemoteInput.Builder(KEY_REMOTE_INPUT)
                 .setLabel(context.getString(R.string.notification_adb_pairing_input_hint))
                 .build()
-            // 用 Service 接收（而不是 Activity）：确认输入后不打断系统设置的配对码页面，
-            // 否则三星上该页面失焦关闭、配对服务停止。
+            // Receive through a Service (not an Activity): confirmation must not interrupt the
+            // pairing-code screen in system settings, or on Samsung devices it loses focus,
+            // closes, and stops the pairing service.
             //
-            // 必须用 getForegroundService（与 Shizuku 的 AdbPairingService 一致）：
-            // Android 12+ 起，App 在后台时通过 PendingIntent 启动**普通** Service 会被
-            // 系统直接拒绝（BackgroundServiceStartNotAllowedException），表现为
-            // 「通知里输完配对码后毫无反应」——Service 根本没起来。
-            // 用前台服务通道即可豁免该限制，代价是 Service 必须在 5s 内 startForeground。
+            // Use getForegroundService (as in Shizuku's AdbPairingService):
+            // On Android 12+, a PendingIntent starting a **regular** Service while the app is in
+            // the background is rejected (BackgroundServiceStartNotAllowedException). The user
+            // sees no response after entering the code because the Service never starts.
+            // A foreground service avoids this restriction, but must call startForeground within 5s.
             val replyIntent = Intent(context, PairingReplyService::class.java)
                 .setAction(ACTION_PAIR_REPLY)
                 .putExtra(EXTRA_PORT, port)
@@ -434,7 +456,7 @@ object AdbPairingFlow {
                 .build()
             NotificationManagerCompat.from(context).notify(NOTIFICATION_ID, notification)
             if (success) {
-                // 用完后清理
+                // Clean up after use.
                 stopSearch(context)
             }
         } catch (e: Throwable) {
@@ -442,7 +464,7 @@ object AdbPairingFlow {
         }
     }
 
-    // ---- 供外部查询 ----
+    // ---- External queries ----
 
     fun isSearching(): Boolean = searching
     fun isPaired(): Boolean = paired
@@ -451,7 +473,7 @@ object AdbPairingFlow {
     fun getExtraPort(): String = EXTRA_PORT
     fun getRemoteInputKey(): String = KEY_REMOTE_INPUT
 
-    /** 处理 MainActivity 传入的 Intent。由 MainActivity 在 onCreate/onNewIntent 调用。 */
+    /** Handle an Intent passed by MainActivity; called from MainActivity's onCreate/onNewIntent. */
     fun handleIntent(context: Context, intent: Intent?) {
         if (intent == null) return
         when (intent.action) {

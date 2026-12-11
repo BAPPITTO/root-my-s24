@@ -1,8 +1,8 @@
 /*
- * netlink xfrm 实现：XFRM_MSG_NEWSA / DELSA + UDP 封装 socket。
+ * netlink xfrm implementation: XFRM_MSG_NEWSA / DELSA + UDP encapsulation socket.
  *
- * 全部使用 Linux 公开接口：NETLINK_XFRM、<linux/xfrm.h> 的结构与属性编号、
- * 以及 UDP_ENCAP 这个标准 setsockopt。这里没有任何来自第三方的代码。
+ * Uses only public Linux interfaces: NETLINK_XFRM, structures and attribute IDs from
+ * <linux/xfrm.h>, and the standard UDP_ENCAP setsockopt. No third-party code is used here.
  */
 #include "dfr_xfrm.h"
 
@@ -19,9 +19,9 @@
 #include <sys/socket.h>
 
 #define DFR_LOOPBACK "127.0.0.1"
-#define DFR_REQID 0x44524600u /* "DFR\0"，仅用于标识本工具建立的 SA */
+#define DFR_REQID 0x44524600u /* "DFR\0"; used only to identify SAs created by this tool. */
 
-/** 往 nlmsghdr 尾部追加一个 rtattr（xfrm 用的是 rtattr 而非 nlattr）。 */
+/** Append an rtattr to the end of nlmsghdr (xfrm uses rtattr, not nlattr). */
 static int put_attr(struct nlmsghdr *nlh, size_t maxlen, int type,
                     const void *data, size_t len) {
     size_t alen = RTA_LENGTH(len);
@@ -36,7 +36,7 @@ static int put_attr(struct nlmsghdr *nlh, size_t maxlen, int type,
     return 0;
 }
 
-/** 打开一个已 bind 的 NETLINK_XFRM socket。 */
+/** Open a bound NETLINK_XFRM socket. */
 static int xfrm_socket(void) {
     int sk = socket(AF_NETLINK, SOCK_RAW, NETLINK_XFRM);
     if (sk < 0) return -errno;
@@ -52,7 +52,7 @@ static int xfrm_socket(void) {
     return sk;
 }
 
-/** 发出请求并等待 ACK；返回内核给的 error（0 表示成功）。 */
+/** Send a request and wait for an ACK; returns the kernel error (0 on success). */
 static int xfrm_talk(int sk, struct nlmsghdr *nlh) {
     struct sockaddr_nl nl;
     memset(&nl, 0, sizeof(nl));
@@ -96,7 +96,7 @@ int dfr_sa_del(uint32_t spi) {
 
     int r = xfrm_talk(sk, nlh);
     close(sk);
-    /* 删不存在的 SA 会返回 -ESRCH/-ENOENT，对调用方不算错。 */
+    /* Deleting a nonexistent SA returns -ESRCH/-ENOENT; this is not an error to the caller. */
     if (r == -ESRCH || r == -ENOENT) return 0;
     return r;
 }
@@ -131,7 +131,7 @@ int dfr_sa_add(uint32_t spi,
     xs->mode = XFRM_MODE_TRANSPORT;
     xs->reqid = DFR_REQID;
     xs->replay_window = 0;
-    /* 生命周期设为无限：这是本机一次性 SA，不需要过期语义。 */
+    /* Set an infinite lifetime: this is a one-off local SA and does not need expiration semantics. */
     xs->lft.soft_byte_limit = XFRM_INF;
     xs->lft.hard_byte_limit = XFRM_INF;
     xs->lft.soft_packet_limit = XFRM_INF;
@@ -142,7 +142,7 @@ int dfr_sa_add(uint32_t spi,
     xs->sel.daddr.a4 = inet_addr(DFR_LOOPBACK);
     xs->sel.saddr.a4 = inet_addr(DFR_LOOPBACK);
 
-    /* 认证算法：hmac(sha256)，alg_trunc_len 决定 authsize。 */
+    /* Authentication algorithm: hmac(sha256); alg_trunc_len determines authsize. */
     {
         size_t sz = sizeof(struct xfrm_algo_auth) + auth_key_len;
         char ab[sizeof(struct xfrm_algo_auth) + 64];
@@ -157,7 +157,7 @@ int dfr_sa_add(uint32_t spi,
         if (rc) goto out;
     }
 
-    /* 加密算法：cbc(aes)。 */
+    /* Encryption algorithm: cbc(aes). */
     {
         size_t sz = sizeof(struct xfrm_algo) + crypt_key_len;
         char eb[sizeof(struct xfrm_algo) + 32];
@@ -171,7 +171,7 @@ int dfr_sa_add(uint32_t spi,
         if (rc) goto out;
     }
 
-    /* UDP 封装：声明该 SA 走 ESP-in-UDP，端口与我们的 socket 一致。 */
+    /* UDP encapsulation: declare that this SA uses ESP-in-UDP, with ports matching our socket. */
     {
         struct xfrm_encap_tmpl enc;
         memset(&enc, 0, sizeof(enc));
@@ -207,7 +207,8 @@ int dfr_open_encap_socket(uint16_t port) {
         return e;
     }
 
-    /* 关键：声明本 socket 承载 ESP-in-UDP。内核据此把 UDP 载荷交给 esp4。 */
+    /* Important: declare that this socket carries ESP-in-UDP. The kernel then passes
+     * the UDP payload to esp4. */
     int encap = UDP_ENCAP_ESPINUDP;
     if (setsockopt(fd, IPPROTO_UDP, UDP_ENCAP, &encap, sizeof(encap)) < 0) {
         int e = -errno;

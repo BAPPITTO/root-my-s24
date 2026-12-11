@@ -4,21 +4,22 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * 捐赠提醒计数。
+ * Donation reminder counter.
  *
- * 记录 root 成功次数，并在累计达到里程碑（10、25、50、75、100…）时提示一次捐赠。
- * 每个里程碑只提示一次，避免反复打扰；次数与已提示的里程碑都持久化保存。
+ * Track successful root operations and show a donation reminder at milestones
+ * (10, 25, 50, 75, 100, etc.). Each milestone is shown only once to avoid repeated
+ * interruptions; both the count and previously shown milestones are persisted.
  */
 class DonationManager(context: Context) {
 
     private val prefs: SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    /** 当前累计的 root 成功次数。 */
+    /** Current cumulative number of successful root operations. */
     val successCount: Int
         get() = prefs.getInt(KEY_SUCCESS_COUNT, 0)
 
-    /** 记录一次 root 成功；返回本次是否跨过了新的捐赠里程碑。 */
+    /** Record a successful root operation; returns whether it crossed a new donation milestone. */
     fun recordSuccess(): Boolean {
         val count = successCount + 1
         prefs.edit().putInt(KEY_SUCCESS_COUNT, count).apply()
@@ -30,7 +31,7 @@ class DonationManager(context: Context) {
         return false
     }
 
-    /** 当前达到的里程碑（0 表示未达到任何里程碑）。 */
+    /** Current milestone (0 means no milestone has been reached). */
     private fun currentMilestone(count: Int): Int {
         if (count >= 100) return 100
         if (count >= 75) return 75

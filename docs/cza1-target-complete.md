@@ -1,32 +1,32 @@
-# 港版 CZA1 适配定标完成报告（One UI 8.0）
+# Hong Kong CZA1 Adaptation Calibration Completion Report (One UI 8.0)
 
-> 定标日期：2026-08-22
-> 目标：`src/targets/e3q-S9280ZHS4CZA1/`（港版 S9280, One UI 8.0, kernel 6.1.128）
-> 素材：`devices_ports/tgy_oneui8.0_cza1_boot.img`（TGY 港版 CSC）
+> Calibration date: 2026-08-22
+> Target: `src/targets/e3q-S9280ZHS4CZA1/` (Hong Kong S9280, One UI 8.0, kernel 6.1.128)
+> Source image: `devices_ports/tgy_oneui8.0_cza1_boot.img` (TGY Hong Kong CSC)
 
 ---
 
-## 1. 内核信息
+## 1. Kernel Information
 
-| 项 | 港版 CZA1 | 港版 DZE2 | 国行 DZF2 |
+| Item | Hong Kong CZA1 | Hong Kong DZE2 | Mainland China DZF2 |
 |---|---|---|---|
-| 构建号 | **31999054** | 33419968 | 3254743 |
-| 机型标识 | abS9280ZHS4CZA1 | abS9280ZHS6DZE2 | abS9280ZCS6DZF2 |
-| 内核版本 | **6.1.128**-android14-11 | 6.1.145-android14-11 | 6.1.145-android14-11 |
+| Build number | **31999054** | 33419968 | 3254743 |
+| Model identifier | abS9280ZHS4CZA1 | abS9280ZHS6DZE2 | abS9280ZCS6DZF2 |
+| Kernel version | **6.1.128**-android14-11 | 6.1.145-android14-11 | 6.1.145-android14-11 |
 | One UI | **8.0** | 8.5 | 8.5 |
-| Android | 16 | 14（内核串） | 14（内核串） |
-| 编译器 | clang 17.0.2 | 同 | 同 |
-| KIMAGE_TEXT_BASE | 0xffffffc008000000 | 同 | 同 |
+| Android | 16 | 14 (kernel string) | 14 (kernel string) |
+| Compiler | clang 17.0.2 | Same | Same |
+| KIMAGE_TEXT_BASE | 0xffffffc008000000 | Same | Same |
 
-**关键差异：CZA1 内核版本 6.1.128，与 DZF2/DZE2 的 6.1.145 不同，全部函数符号偏移均不同，需全新定标。**
+**Key difference: CZA1 uses kernel version 6.1.128, unlike 6.1.145 on DZF2/DZE2; all function symbol offsets differ and require fresh calibration.**
 
 ---
 
-## 2. 符号定标结果
+## 2. Symbol Calibration Results
 
-### 2.1 函数/数据符号（20 个，nm 提取 + 交叉验证全部通过）
+### 2.1 Function/Data Symbols (20; all passed nm extraction and cross-check)
 
-| 符号 | CZA1 (6.1.128) | DZF2 (6.1.145) | 差异 |
+| Symbol | CZA1 (6.1.128) | DZF2 (6.1.145) | Difference |
 |---|---|---|---|
 | call_usermodehelper_exec_work | 0x000d308c | 0x000d39cc | Δ0x940 |
 | worker_thread | 0x000da7a8 | 0x000db100 | Δ0x958 |
@@ -50,50 +50,50 @@
 | selinux_state | 0x02421460 | 0x02521588 | Δ0x100128 |
 | sysctl_bootid | 0x024c35a8 | 0x026046e8 | Δ0x141140 |
 
-### 2.2 内容级符号验证（ELF 内存读取交叉验证）
+### 2.2 Content-Level Symbol Validation (Cross-Checked by ELF Memory Reads)
 
-| 符号 | CZA1 值 | 验证方法 | 结果 |
+| Symbol | CZA1 value | Validation method | Result |
 |---|---|---|---|
-| `ASHMEM_MISC_FOPS` | 0x022bfbf0 | `ashmem_miscs.fops` 指针槽，内容 == `ashmem_fops` | OK |
-| `SLIDE_S928_PROBE_TARGET_IMAGE` | 0x022bfbf0 | = ASHMEM_MISC_FOPS（DZF2 同构） | OK |
-| `SLIDE_NFULNL_LOGGER` | 0x0160b705 | `nfulnl_logger.name` 指向 `"nfnetlink_log"` | OK |
-| `SLIDE_RANDOM_BOOT_ID_DATA` | 0x0227ab38 | 内容 == `&sysctl_bootid` | OK |
-| `SLIDE_TRACEFS_WORKER_CALLER` | 0x000da848 | `worker_thread + 0xa0`（反汇编验证与 DZF2 同构） | OK |
-| `SLIDE_TRACEFS_EVENT_ID` | 106 | 与 DZF2/DZE2/BYH7 相同（S 系列统一值） | 沿用 |
+| `ASHMEM_MISC_FOPS` | 0x022bfbf0 | `ashmem_miscs.fops` pointer slot, content == `ashmem_fops` | OK |
+| `SLIDE_S928_PROBE_TARGET_IMAGE` | 0x022bfbf0 | = ASHMEM_MISC_FOPS (same structure as DZF2) | OK |
+| `SLIDE_NFULNL_LOGGER` | 0x0160b705 | `nfulnl_logger.name` points to `"nfnetlink_log"` | OK |
+| `SLIDE_RANDOM_BOOT_ID_DATA` | 0x0227ab38 | Content == `&sysctl_bootid` | OK |
+| `SLIDE_TRACEFS_WORKER_CALLER` | 0x000da848 | `worker_thread + 0xa0` (disassembly confirms same structure as DZF2) | OK |
+| `SLIDE_TRACEFS_EVENT_ID` | 106 | Same as DZF2/DZE2/BYH7 (uniform across the S series) | Retained |
 
-### 2.3 结构体布局（BTF 验证，与 DZF2 全部一致）
+### 2.3 Structure Layouts (BTF Validation; All Match DZF2)
 
-| 结构体 | CZA1 BTF | DZF2 target.h | 一致 |
+| Structure | CZA1 BTF | DZF2 target.h | Match |
 |---|---|---|---|
 | struct page size | 0x40 | 0x40 | = |
 | struct slab.slab_cache | **0x18** | 0x18 | = |
 | struct page.compound_head | 0x08 | 0x08 | = |
 | struct page.type | 0x30 | 0x30 | = |
-| task_struct pi_lock/pi_waiters/pi_top_task/pi_blocked_on | 0x924/0x938/0x948/0x950 | 同 | = |
-| rt_mutex_waiter (size 0x58) | tree@0x00 pi_tree@0x18 task@0x30 lock@0x38 | 同 | = |
-| pipe_buffer (size 0x28) | page@0x00 offset@0x08 len@0x0c ops@0x10 flags@0x18 | 同 | = |
-| file_operations | owner@0x00 … ioctl@0x50 … splice_read@0xc8 | 同 | = |
-| mm_struct | **0x3c0** | 0x400（DZF2 注释值） | **修正为 0x3c0** |
+| task_struct pi_lock/pi_waiters/pi_top_task/pi_blocked_on | 0x924/0x938/0x948/0x950 | Same | = |
+| rt_mutex_waiter (size 0x58) | tree@0x00 pi_tree@0x18 task@0x30 lock@0x38 | Same | = |
+| pipe_buffer (size 0x28) | page@0x00 offset@0x08 len@0x0c ops@0x10 flags@0x18 | Same | = |
+| file_operations | owner@0x00 … ioctl@0x50 … splice_read@0xc8 | Same | = |
+| mm_struct | **0x3c0** | 0x400 (DZF2 comment value) | **Corrected to 0x3c0** |
 | workqueue_struct dfl_pwq | 0xb0 | 0xb0 | = |
-| worker_pool worklist/nr_idle | 0x28/0x3c | 同 | = |
+| worker_pool worklist/nr_idle | 0x28/0x3c | Same | = |
 
-**重要修正：`MM_STRUCT_SZ` 从 DZF2 的 0x400 改为实测 0x3c0**（BTF 实测，DZG1 6.1.145 也是 0x3c0，DZF2 的 0x400 可能是旧值，用实测值更稳）。
+**Important correction: `MM_STRUCT_SZ` is changed from DZF2's 0x400 to the measured 0x3c0** (measured from BTF; DZG1 6.1.145 is also 0x3c0. DZF2's 0x400 may be outdated, so the measured value is more reliable).
 
 ---
 
-## 3. 指纹表
+## 3. Fingerprint Table
 
-`generate_p0_fingerprint.pl kernel 0x1f0000` 生成 32 行 × 8 qword，readback 校验通过：
+`generate_p0_fingerprint.pl kernel 0x1f0000` generated 32 rows × 8 qwords; readback validation passed:
 
 ```text
 verified 32 rows and 256 source qwords at probe 0x1f0000
 ```
 
-Row0（slide=0）与 raw kernel 逐字核对一致。
+Row0 (slide=0) matches the raw kernel byte-for-byte.
 
 ---
 
-## 4. 产物
+## 4. Artifacts
 
 ```text
 src/targets/e3q-S9280ZHS4CZA1/
@@ -104,39 +104,39 @@ build/e3q-S9280ZHS4CZA1/
 └── cve-2026-43499-root           # 27072 B
 ```
 
-构建：
+Build:
 
 ```bash
-ANDROID_NDK_HOME=/home/nt/root_research/06_工具链/android-ndk-r29 \
+ANDROID_NDK_HOME=/home/nt/root_research/06_toolchain/android-ndk-r29 \
   TARGET=e3q-S9280ZHS4CZA1 make stable
 ```
 
 ---
 
-## 5. 验证矩阵
+## 5. Validation Matrix
 
-| 检查项 | 结果 |
+| Check | Result |
 |---|---|
-| 20/20 nm 符号与 target.h 交叉验证 | ✅ 全部匹配 |
-| 指纹表 readback + Row0 逐字核对 | ✅ |
-| ashmem_misc.fops 指针槽内容验证 | ✅ |
+| Cross-check of 20/20 nm symbols against target.h | ✅ All match |
+| Fingerprint table readback + byte-for-byte Row0 comparison | ✅ |
+| ashmem_misc.fops pointer slot content validation | ✅ |
 | nfulnl_logger.name → "nfnetlink_log" | ✅ |
-| boot_id 指针槽 → &sysctl_bootid | ✅ |
-| worker_thread 反汇编结构一致性 | ✅ |
-| 全部结构体 BTF 布局对比 | ✅ 一致（MM_STRUCT_SZ 修正为 0x3c0） |
+| boot_id pointer slot → &sysctl_bootid | ✅ |
+| worker_thread disassembly structure consistency | ✅ |
+| BTF layout comparison for all structures | ✅ Match (MM_STRUCT_SZ corrected to 0x3c0) |
 
 ---
 
-## 6. 风险与后续
+## 6. Risks and Follow-Up
 
-| 项 | 说明 |
+| Item | Description |
 |---|---|
-| 真机验证 | 需港版 One UI 8.0 真机（S9280ZHS4CZA1） |
-| `SLIDE_TRACEFS_EVENT_ID=106` | S 系列统一值，但 6.1.128 的 tracefs 事件注册顺序若有变会失败；若 slide-kaslr source=tracefs 失败需重查 |
-| 结构体差异 | BTF 实测与 DZF2 一致，风险低 |
-| One UI 8.0 差异 | App 域 cgroup/缓存归属可能有差异（参考 SM-S9380 经验），真机需走 App 完整验证 |
-| 概率性 | exploit 本身概率性，失败/重启属正常现象 |
+| Device validation | Requires a Hong Kong One UI 8.0 device (S9280ZHS4CZA1). |
+| `SLIDE_TRACEFS_EVENT_ID=106` | Uniform across the S series, but a change in tracefs event registration order in 6.1.128 could cause failure; recheck if the slide-KASLR tracefs source fails. |
+| Structure differences | BTF measurements match DZF2; risk is low. |
+| One UI 8.0 differences | App-domain cgroup/cache ownership may differ (see SM-S9380 experience); perform full App validation on-device. |
+| Probabilistic behavior | The exploit itself is probabilistic; failure/reboot is normal. |
 
 ---
 
-> 返回 [文档中心](README.md) · [根 README](../README.md)
+> Return to [Documentation Index](README.md) · [Root README](../README.md)

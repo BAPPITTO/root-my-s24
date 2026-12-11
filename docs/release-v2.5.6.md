@@ -1,128 +1,128 @@
-# RootMyS24 v2.5.6 发布说明
+# RootMyS24 v2.5.6 Release Notes
 
-> 免解锁免刷机 Root —— 只靠一个 App，纯软绕过三星 KNOX 防护，物理内存漏洞一键提权。
+> Root without unlocking or flashing — use a single app to bypass Samsung KNOX protection in software and gain privileges through a physical-memory vulnerability.
 
-## 版本要点（v2.5.6）编译号 89
+## Version highlights (v2.5.6), build 89
 
-- 固件版本按地区分组：**国行 / 港版 / 台版（预留）**
-- **禁用 DZG1 独立选项**：DZG1 载荷在真机上早期无声崩溃，且与 DZF2 同构建号，直接走 DZF2 载荷
-- BYH7 pipe gate v6（slide=0 防御 + CFI 触发重试 5 次）
+- Firmware versions grouped by region: **Mainland China / Hong Kong / Taiwan (reserved)**
+- **Removed the separate DZG1 option**: the DZG1 payload silently crashed early on real devices, and has the same build number as DZF2, so DZG1 now uses the DZF2 payload
+- BYH7 pipe gate v6 (slide=0 defense + 5 retries on CFI trigger)
 
-## 下载
+## Download
 
-- **APK**: `RootMyS24-v2.5.6-release.apk`（v2.5.6, versionCode 89, 签名 CN=S9280Root）
+- **APK**: `RootMyS24-v2.5.6-release.apk` (v2.5.6, versionCode 89, signed CN=S9280Root)
 - **SHA256**: `371e9a0c2baa5515623f0d17186f4819016bad042f545627e488b5d4da96a162`
-- **包名**: `cn.nanoturtle.rootmys9280`
-- **系统要求**: Android 11+（无线调试授权）/ Android 8+（Shizuku 授权）
-- **适用**: SM-S24 系列（S9210 / S9260 / S9280）
+- **Package name**: `cn.nanoturtle.rootmys9280`
+- **System requirements**: Android 11+ (Wireless debugging authorization) / Android 8+ (Shizuku authorization)
+- **Supported**: SM-S24 series (S9210 / S9260 / S9280)
 
-> 版本号自 v2.5.1 起改为三段式。
+> Version numbers have used a three-part format since v2.5.1.
 
-### 已知问题
+### Known issues
 
-- **BYH7（One UI 7）**：pipe gate v6 已更新，仍待真机确认 root 阶段
-- **台版**：预留（待适配），选择页置灰不可选
-- **exploit 概率性**：失败/重启后重试即可；运行期间建议熄屏降低内核竞态概率
-- **临时 root**：每次重启后需重新运行一次「开始 Root」
+- **BYH7 (One UI 7)**: pipe gate v6 is updated; still awaiting real-device confirmation of the root stage
+- **Taiwan**: reserved (adaptation pending), disabled in the selection page
+- **Probabilistic exploit**: retry after a failure/reboot; turning off the screen during a run is recommended to reduce the chance of kernel race conditions
+- **Temporary root**: run "Start Root" again after each reboot
 
 ---
 
-## v2.5.6 更新亮点
+## v2.5.6 Highlights
 
-### 1. 固件版本按地区分组（国行 / 港版 / 台版预留）
+### 1. Firmware versions grouped by region (Mainland China / Hong Kong / Taiwan reserved)
 
-版本选择页按地区分组展示，避免混淆：
+The version-selection page groups entries by region to avoid confusion:
 
-| 地区 | 版本 | 载荷 | 范围 |
+| Region | Version | Payload | Range |
 |---|---|---|---|
-| **国行** | DZF2 | `cve-2026-43499` | DZE2–DZG1 |
-| **国行** | BYH7 | `cve-2026-43499-byh7` | BYH7 |
-| **港版** | DZE2 | `cve-2026-43499-dze2`（独立载荷） | DZE2–DZG1 |
-| **港版** | CZA1 | `cve-2026-43499-cza1` | CZA1 |
-| **台版** | 预留 | — | 待适配 |
+| **Mainland China** | DZF2 | `cve-2026-43499` | DZE2–DZG1 |
+| **Mainland China** | BYH7 | `cve-2026-43499-byh7` | BYH7 |
+| **Hong Kong** | DZE2 | `cve-2026-43499-dze2` (separate payload) | DZE2–DZG1 |
+| **Hong Kong** | CZA1 | `cve-2026-43499-cza1` | CZA1 |
+| **Taiwan** | Reserved | — | Adaptation pending |
 
-- 港版 DZE2 范围与国行一致（DZE2–DZG1），但载荷**保持独立**：港版 DZE2 的 `kmalloc_caches=0x176c6f8` 与国行 `0x176cbb8` 不同，不能用 DZF2 载荷
-- 主界面版本卡显示「地区 · 版本」前缀，一眼区分当前选择
-- 台版为预留占位（置灰不可选），后续适配只需加回枚举与载荷
+- Hong Kong DZE2 has the same range as mainland China (DZE2–DZG1), but its payload **remains separate**: Hong Kong DZE2 uses `kmalloc_caches=0x176c6f8`, unlike mainland China's `0x176cbb8`, so it cannot use the DZF2 payload
+- Version cards on the main screen show a "Region · Version" prefix to identify the current selection
+- Taiwan is a reserved placeholder (disabled); future adaptation only requires restoring the enum and payload
 
-### 2. 禁用 DZG1 独立选项
+### 2. Removed the separate DZG1 option
 
-- DZG1 载荷在真机上启动早期无声崩溃（App 侧表现为「失败: null」，exploit 在 slide-kaslr-ok 后无 stderr 消失，第二次运行崩溃点更早，呈残留污染特征）
-- DZG1 与 DZF2 同构建号 3254743、函数符号一致，DZG1 设备直接用 DZF2 载荷覆盖
-- 老用户持久化选择过 DZG1 的自动回退到 DZF2
+- The DZG1 payload silently crashed early during startup on real devices (the app showed "Failure: null"; after slide-kaslr-ok, the exploit disappeared without stderr; on the second run it crashed earlier, suggesting residual contamination)
+- DZG1 and DZF2 share build number 3254743 and have matching function symbols, so DZG1 devices now use the DZF2 payload
+- Existing users with DZG1 saved as their selection automatically fall back to DZF2
 
-### 3. BYH7 pipe gate v6 载荷
+### 3. BYH7 pipe gate v6 payload
 
-- slide=0 防御：KASLR 滑动为 0 时避免误判
-- CFI 触发重试 5 次：提高 One UI 7 目标命中率
-
----
-
-## 使用方法
-
-1. 安装 App，授权方式：
-   - **Shizuku**（默认）：启动 Shizuku App，App 内授权
-   - **无线调试**（实验性）：设置页开启「无线调试授权」后，主页可选：
-     - 通知配对：开启无线调试 → 点「通知配对」→ 通知栏输 6 位码
-     - 配对码：系统「使用配对码配对设备」→ App 输入 IP + 37xxx 端口 + 6 位码
-     - 直连：App 输入系统显示的 IP:端口（首次设备上点允许 RSA 指纹）
-2. 选择你的**固件版本**（按地区分组列表）
-3. 点「开始 Root」——App 自动推送载荷 → LD_PRELOAD 触发 CVE-2026-43499 → 物理内存读写 → KASLR 绕过 → SELinux 降级 → root UMH → KernelSU late-load
-4. 看到「Root 成功」即完成，重启后需重新执行（不可持久化）
+- slide=0 defense: avoid false positives when the KASLR slide is 0
+- Retry 5 times on CFI trigger: improve hit rate on One UI 7 targets
 
 ---
 
-## 技术栈（简要）
+## How to use
 
-- **漏洞**: CVE-2026-43499（pipe physrw 物理内存读写）
-- **链**: pipe 原语 → KASLR slide 检测（tracefs / boot_id 双路径）→ SELinux 降级 → `call_usermodehelper_exec` 提权 → KernelSU 加载
-- **内核**: 6.1.99（BYH7）/ 6.1.128（CZA1）/ 6.1.145（DZE2–DZG1）
-- **平台**: e1q（S9210）/ e3q（S9280）
-- **授权**: Shizuku binder / 无线调试 ADB 协议（实验性，设置页开关控制）
-
----
-
-## 注意事项
-
-- 每次重启后需要重新执行 Root（系统更新也会清除）
-- 无线调试为实验性功能，默认隐藏；端口每次开关会变化
-- 台版预留待适配；DZG1 设备请选「国行 DZF2」
-- 本工具仅供学习研究，请勿用于非法用途
+1. Install the app and choose an authorization method:
+   - **Shizuku** (default): start the Shizuku app and authorize within the app
+   - **Wireless debugging** (experimental): enable "Wireless debugging authorization" in settings, then choose on the home page:
+     - Notification pairing: enable Wireless debugging → tap "Notification pairing" → enter the 6-digit code in the notification
+     - Pairing code: select "Pair device with pairing code" in the system → enter the IP + 37xxx port + 6-digit code in the app
+     - Direct connection: enter the IP:port shown by the system in the app (on the first connection, tap to allow the RSA fingerprint on the device)
+2. Select your **firmware version** (list grouped by region)
+3. Tap "Start Root" — the app pushes the payload → LD_PRELOAD triggers CVE-2026-43499 → physical memory read/write → KASLR bypass → SELinux downgrade → root UMH → KernelSU late-load
+4. The process is complete when "Root successful" appears; repeat after reboot (root is not persistent)
 
 ---
 
-## 更新日志
+## Technology stack (brief)
+
+- **Vulnerability**: CVE-2026-43499 (pipe physrw physical memory read/write)
+- **Chain**: pipe primitive → KASLR slide detection (tracefs / boot_id dual paths) → SELinux downgrade → privilege escalation via `call_usermodehelper_exec` → KernelSU loading
+- **Kernel**: 6.1.99 (BYH7) / 6.1.128 (CZA1) / 6.1.145 (DZE2–DZG1)
+- **Platforms**: e1q (S9210) / e3q (S9280)
+- **Authorization**: Shizuku binder / Wireless debugging ADB protocol (experimental, controlled by a settings toggle)
+
+---
+
+## Notes
+
+- Root must be run again after each reboot (system updates also remove it)
+- Wireless debugging is experimental and hidden by default; its port changes each time it is toggled
+- Taiwan is reserved pending adaptation; for DZG1 devices, select "Mainland China DZF2"
+- This tool is for learning and research only; do not use it for illegal purposes
+
+---
+
+## Changelog
 
 ```
 v2.5.6 (2026-08-23, versionCode 89)
-  + 固件版本按地区分组（国行/港版/台版预留）
-  + 禁用 DZG1 独立选项（DZG1 直接走 DZF2 载荷，同构建号 3254743）
-  + BYH7 pipe gate v6（slide=0 防御 + CFI 触发重试 5 次）
+  + Grouped firmware versions by region (Mainland China / Hong Kong / Taiwan reserved)
+  + Removed separate DZG1 option (DZG1 uses DZF2 payload; same build number 3254743)
+  + BYH7 pipe gate v6 (slide=0 defense + 5 retries on CFI trigger)
 v2.5.5 (2026-08-22, versionCode 78)
-  + 无线调试改为设置页实验性开关（默认隐藏，开启后主页才显示控件）
-  + 通知配对改 PairingReplyService 后台处理（不打断系统设置配对码页面）
-  + AdbMdns 端口有效性检查（跳过过期 mDNS 缓存）+ IPv6 回环连接尝试
-  + 修复 AdbMdns 内部类方法自我递归导致 StackOverflow 闪退
-  + mDNS resolved.host null fallback + 发现失败可见通知
-  + BYH7 pipe gate v4（cache_match 放宽接受任何非零 slab_cache）
-  + 港版 DZG1（One UI 8.5）与 CZA1（One UI 8.0, kernel 6.1.128，待测）适配
-  + KernelSU late-load unshare EPERM fallback（新 root helper, md5 1a79f8b4）
-  + ADB 通道关闭握手与队列 NPE 修复（CLSE 双向关闭，EOF 判定改由 exitCode）
+  + Moved Wireless debugging to an experimental settings toggle (hidden by default; controls appear on the home page when enabled)
+  + Moved notification pairing to background handling by PairingReplyService (does not interrupt the pairing-code page in System Settings)
+  + AdbMdns port-validity check (skips stale mDNS cache) + IPv6 loopback connection attempt
+  + Fixed StackOverflow crash caused by recursive method calls in AdbMdns inner class
+  + mDNS resolved.host null fallback + visible notification on discovery failure
+  + BYH7 pipe gate v4 (cache_match accepts any nonzero slab_cache)
+  + Added support for Hong Kong DZG1 (One UI 8.5) and CZA1 (One UI 8.0, kernel 6.1.128, untested)
+  + KernelSU late-load unshare EPERM fallback (new root helper, md5 1a79f8b4)
+  + Fixed ADB channel close handshake and queue NPE (bidirectional CLSE; EOF determined by exitCode)
 v2.5.4 (2026-08-22)
-  + 修复 mDNS 过滤条件过严导致第二条通知（输入配对码）不出现
-  + 去掉 isLocal / isPortBusy 硬性过滤（服务类型 _adb-tls-pairing 足够唯一）
-  + resolve 失败自动重试（最多 5 次，间隔 800ms），日志级别 V→I
+  + Fixed overly strict mDNS filtering that prevented the second notification (enter pairing code) from appearing
+  + Removed strict isLocal / isPortBusy filtering (the _adb-tls-pairing service type is sufficiently unique)
+  + Automatically retries failed resolve (up to 5 times, 800ms apart); log level V→I
 v2.5.3 (2026-08-22)
-  + 修复通知发不出（Android 13+ 通知权限检查与请求，引导拒绝用户去系统设置开启）
-  + 所有通知异常从静默吞掉改为 Log.w 输出
+  + Fixed missing notifications (check/request notification permission on Android 13+; direct users who deny it to System Settings)
+  + Log all notification exceptions with Log.w instead of silently swallowing them
 v2.5.2 (2026-08-22)
-  + 无线调试通知配对（NsdManager 自动发现 + RemoteInput 通知输入配对码）
-  + AuthCard 新增「通知配对」按钮（Android 11+，旧系统回退手动输入）
+  + Added Wireless debugging notification pairing (NsdManager auto-discovery + enter pairing code in RemoteInput notification)
+  + Added "Notification pairing" button to AuthCard (Android 11+; older versions fall back to manual entry)
 v2.5.1 (2026-08-22)
-  + 无线调试配对码授权（TLS + SPAKE2 + libadb.so，免弹窗）
-  + BYH7 pipe gate v2 载荷（kmalloc_caches 逐槽位 + 64 页 × 16 slabs 扫描）
+  + Added Wireless debugging pairing-code authorization (TLS + SPAKE2 + libadb.so, no popup)
+  + Added BYH7 pipe gate v2 payload (per-slot kmalloc_caches + scan 64 pages × 16 slabs)
 ```
 
 ---
 
-> 返回 [文档中心](README.md) · [根 README](../README.md)
+> Back to [Documentation Center](README.md) · [Root README](../README.md)

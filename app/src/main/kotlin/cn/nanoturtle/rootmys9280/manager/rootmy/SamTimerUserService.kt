@@ -6,33 +6,38 @@ import java.io.File
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Shizuku UserService：在 shell 进程里跑 CVE-2026-98260（posix-cpu-timers UAF）链路。
+ * Shizuku UserService: run the CVE-2026-98260 (posix-cpu-timers UAF) chain in a shell process.
  *
- * 与之前用 shellExecutor.exec() 从 App 进程起的差别（也是原版 SamTimer 的做法）：
- * UserService 是一个**常驻进程**，exploit 是它的子进程；App 切到后台/打开管理器
- * 不会带走它，parked 的 libtimer 不会因为会话回收而被杀（那会导致内核页提前释放、
- * 过一会卡死/重启）。
+ * Unlike the previous approach, which launched the process from the app via shellExecutor.exec()
+ * (and matching the original SamTimer), the UserService is a **persistent process** and the
+ * exploit is its child. Backgrounding the app or opening the manager will not kill it, so the
+ * parked libtimer survives session reclamation (which would otherwise release kernel pages
+ * prematurely and cause a later hang/reboot).
  *
- * 流程（照搬 fork v1.3 的 RootService）：
- *  1. 暂存 libtimer / uhexec / umh_action.sh / ksud(32601) 到 /data/local/tmp
- *  2. 抬高 tracefs buffer
- *  3. libtimer umhpipe：timer UAF → pipe 读写 → 伪造 workqueue → UMH → uhexec
- *     → bind-mount KDP 补丁版 ksud → late-load（KSU 在这一步自己起来）
- *  4. 成功后 exploit 保持 parked（它拿着页，不能强杀）；重启是唯一清理方式
+ * Flow (based on fork v1.3's RootService):
+ *  1. Stage libtimer / uhexec / umh_action.sh / ksud(32601) in /data/local/tmp.
+ *  2. Increase the tracefs buffer.
+ *  3. Run libtimer umhpipe: timer UAF -> pipe I/O -> forge workqueue -> UMH -> uhexec
+ *     -> bind-mount KDP-patched ksud -> late-load (KSU starts itself at this step).
+ *  4. After success, keep the exploit parked (it holds pages and must not be force-killed);
+ *     rebooting is the only cleanup method.
  */
 class SamTimerUserService(private val context: Context) : IRootService.Stub() {
 
     private val running = AtomicBoolean(false)
 
-    /** 用哪份 ksud 做 late-load：3.3.0(32601 多 KMI，会重启管理器) / 3.2.5(原版，行为最稳)。 */
+    /** ksud version used for late-load: 3.3.0 (32601, multi-KMI, restarts the manager) /
+     * 3.2.5 (original, most reliable behavior). */
     @Volatile private var ksudAssetName: String = ASSET_KSUD_32601
 
-    /** issue #35：98260 路径也要支持「禁用 KSU 模块」——由 action 脚本在 root 上下文执行。 */
+    /** Issue #35: the 98260 path must also support disabling KSU modules; the action script
+     * runs this in the root context. */
     @Volatile private var disableModules: Boolean = false
     @Volatile private var hideSuCompat: Boolean = false
     @Volatile private var uiCallback: IRootCallback? = null
 
-    /** 设备构建号；有 samtimer/targets/<tag>/ 下的专属载荷时优先用它（issue #40 约定）。 */
+    /** Device build ID; prefer its dedicated payload under samtimer/targets/<tag>/ when available
+     * (per issue #40). */
     @Volatile private var targetTag: String = ""
 
     companion object {
@@ -60,7 +65,8 @@ class SamTimerUserService(private val context: Context) : IRootService.Stub() {
     override fun destroy() {}
 
     override fun setKsudAsset(name: String) {
-        // 允许 3.2.5 / 3.3.0 / 3.3.1 KDP 三种；以后新增驱动只要仍以 ksud- 开头即可
+        // Allow 3.2.5 / 3.3.0 / 3.3.1 KDP; future drivers can be added as long as their names
+        // still start with ksud-.
         val base = name.substringAfterLast('/')
         if (base.startsWith("ksud-")) {
             ksudAssetName = name
@@ -88,8 +94,9 @@ class SamTimerUserService(private val context: Context) : IRootService.Stub() {
     }
 
     /**
-     * 软重启（加载模块）：调用补丁版 `ksud soft-reboot`——重跑 module stage 并重启 zygote，
-     * 不走内核官方 stop/start（KDP 上那条会真重启）。
+     * Soft reboot (load modules): call patched `ksud soft-reboot` to rerun module staging and
+     * restart zygote, rather than the kernel's official stop/start path (which performs a full
+     * reboot on KDP).
      */
     override fun softReboot() {
         Thread({
@@ -97,7 +104,7 @@ class SamTimerUserService(private val context: Context) : IRootService.Stub() {
             fun say(msg: String) {
                 cb?.let { runCatching { it.onLog(msg) } }
             }
-            say("◆ 软重启（ksud soft-reboot）：重跑 module stage + 重启 zygote ……")
+            say("◆ Soft reboot (ksud soft-reboot): rerunning module stage + restarting zygote...")
             val ok = runCatching {
                 val p = ProcessBuilder("/system/bin/sh", "-c", "su -c '/data/adb/ksud soft-reboot'")
                     .redirectErrorStream(true)
@@ -105,7 +112,7 @@ class SamTimerUserService(private val context: Context) : IRootService.Stub() {
                 p.inputStream.bufferedReader().forEachLine { line -> say("  $line") }
                 p.waitFor() == 0
             }.getOrDefault(false)
-            say(if (ok) "✔ 软重启命令已返回（框架会短暂重启）" else "✗ 软重启命令失败（看上面输出）")
+            say(if (ok) "✔ Soft-reboot command returned (the framework will restart briefly)" else "✗ Soft-reboot command failed (see output above)")
         }, "rms24-softreboot").start()
     }
 
@@ -133,8 +140,9 @@ class SamTimerUserService(private val context: Context) : IRootService.Stub() {
     }
 
     private fun log(callback: IRootCallback, line: String) {
-        // 先落盘再回调：late-load 阶段如果内核直接挂掉/重启，App 来不及上传日志，
-        // /data/local/tmp/w/service.log 是重启后唯一能拿到的现场（/data/local/tmp 不清）。
+        // Persist the log before invoking the callback: if the kernel crashes/reboots during
+        // late-load, the app cannot upload it. /data/local/tmp/w/service.log is the only
+        // diagnostic evidence available after reboot (/data/local/tmp is not cleared).
         runCatching {
             java.io.File(WORK_DIR, "service.log").appendText(line + "\n")
         }
@@ -142,8 +150,9 @@ class SamTimerUserService(private val context: Context) : IRootService.Stub() {
     }
 
     /**
-     * 打开一个资产：优先用 samtimer/targets/<TAG>/<basename>（按构建号专属载荷），
-     * 不存在再回退到 samtimer/<basename>。12260 target 目录结构见 issue #40。
+     * Open an asset: prefer samtimer/targets/<TAG>/<basename> (payload specific to the build ID),
+     * falling back to samtimer/<basename> if it does not exist. See issue #40 for the target
+     * directory structure for 98260.
      */
     private fun openAsset(name: String): java.io.InputStream {
         val base = name.substringAfterLast('/')
@@ -196,10 +205,11 @@ class SamTimerUserService(private val context: Context) : IRootService.Stub() {
         val ksud = File("/data/local/tmp/ksud-s25u-kdp")
         val stage = File(KSUD_STAGE_PATH)
 
-        // 3.3.0 的 stock ksud 不认 --ephemeral（会当成未知参数/或跑完整流程），
-        // 所以按选择的驱动切换 action 脚本：3.2.5 用 ephemeral 版，3.3.0 用原版。
+        // Stock ksud 3.3.0 does not recognize --ephemeral (it may treat it as an unknown
+        // argument or run the full flow), so select the action script by driver:
+        // 3.2.5 uses the ephemeral version; 3.3.0 uses the original.
         val actionAsset =
-            // 3.2.5 走 --ephemeral；3.3.x（含 3.3.1 KDP）走 stock：会跑 module stage
+            // 3.2.5 uses --ephemeral; 3.3.x (including 3.3.1 KDP) uses stock and runs module staging.
             if (ksudAssetName.endsWith("32525")) ASSET_ACTION else ASSET_ACTION_STOCK
         if (!stageAsset(ASSET_LIBTIMER, timerBin) ||
             !stageAsset(ASSET_UHEXEC, uhexec) ||
@@ -220,7 +230,8 @@ class SamTimerUserService(private val context: Context) : IRootService.Stub() {
             log(callback, "warn: trace buffer write failed (${e.message})")
         }
 
-        // 把「禁用模块」意图传给 root 上下文里的 action 脚本：它能读写 /data/adb。
+        // Pass the "disable modules" intent to the action script in the root context; it can
+        // read and write /data/adb.
         runCatching {
             if (disableModules) {
                 java.io.File(WORK_DIR, "disable-modules").writeText("1")
@@ -228,9 +239,9 @@ class SamTimerUserService(private val context: Context) : IRootService.Stub() {
                 java.io.File(WORK_DIR, "disable-modules").delete()
             }
         }
-        log(callback, if (disableModules) "disable-modules: on (action 会给每个模块写 disable 标记)" else "disable-modules: off")
+        log(callback, if (disableModules) "disable-modules: on (action script writes a disable marker for each module)" else "disable-modules: off")
 
-        // 环境隐藏：跑完后关掉 su_compat，去掉 /system/bin/su 这个检测面。
+        // Hide the environment: turn off su_compat after completion, removing /system/bin/su as a detection surface.
         runCatching {
             if (hideSuCompat) {
                 java.io.File(WORK_DIR, "hide-su-compat").writeText("1")
@@ -238,16 +249,19 @@ class SamTimerUserService(private val context: Context) : IRootService.Stub() {
                 java.io.File(WORK_DIR, "hide-su-compat").delete()
             }
         }
-        log(callback, if (hideSuCompat) "hide-su-compat: on (late-load 后 ksud feature set su_compat 0)" else "hide-su-compat: off")
+        log(callback, if (hideSuCompat) "hide-su-compat: on (ksud feature set su_compat 0 after late-load)" else "hide-su-compat: off")
 
         log(callback, "starting exploit (umhpipe, detached)...")
-        // 关键：不要用 ProcessBuilder 直接当子进程。那样 libtimer 的父进程是 UserService，
-        // UserService 又挂在 Shizuku/adbd（init service）下面 —— 一次软重启（stop/start）
-        // 会把整条链杀掉，parked 页被释放，内核接着就硬重启。
+        // Important: do not launch the child directly with ProcessBuilder. libtimer would then
+        // be a child of the UserService, which is itself under Shizuku/adbd (an init service).
+        // A soft reboot (stop/start) would kill the entire process chain, release the parked
+        // pages, and cause a hard reboot.
         //
-        // 这里用 setsid + sh 退出，让 libtimer 被 reparent 到 init(1)：init 不管它，
-        // 软重启（zygote/adbd 重启）也不会碰它 —— 实测有些运行里 parked 进程正是这样活下来的。
-        // 日志走 run.log，UserService 负责 tail；UserService 死了也没关系，exploit 还在。
+        // Use setsid and exit the shell so libtimer is reparented to init(1): init leaves it alone,
+        // and a soft reboot (zygote/adbd restart) does not affect it. Testing confirmed that this
+        // is how the parked process survives some runs.
+        // Logs go to run.log and are tailed by the UserService; the exploit survives even if the
+        // UserService exits.
         val logFile = File(workDir, "run.log")
         runCatching { logFile.delete() }
         val launcher = ProcessBuilder(
@@ -261,7 +275,8 @@ class SamTimerUserService(private val context: Context) : IRootService.Stub() {
         val deadline = System.currentTimeMillis() + WAIT_SEC * 1000
         var tailed = 0L
         while (System.currentTimeMillis() < deadline) {
-            // 增量 tail run.log：把 libtimer 输出转给 App（UserService 自己死了不影响 exploit）
+            // Incrementally tail run.log to forward libtimer output to the app (the exploit
+            // remains unaffected if the UserService itself exits).
             runCatching {
                 if (logFile.isFile) {
                     val len = logFile.length()
@@ -288,7 +303,8 @@ class SamTimerUserService(private val context: Context) : IRootService.Stub() {
             Thread.sleep(1000)
         }
 
-        // 不杀 exploit：它可能拿着伪造页和 zombie 链；杀掉可能 panic。重启是唯一清理方式。
+        // Do not kill the exploit: it may hold forged pages and a zombie chain; killing it could
+        // panic the kernel. Rebooting is the only cleanup method.
         log(callback, "error: KernelSU did not appear within ${WAIT_SEC}s (exploit left parked)")
         return 4
     }

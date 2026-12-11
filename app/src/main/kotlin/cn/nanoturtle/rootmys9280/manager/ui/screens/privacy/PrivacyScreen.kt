@@ -25,11 +25,11 @@ import cn.nanoturtle.rootmys9280.manager.ui.components.MarkdownBlockView
 import cn.nanoturtle.rootmys9280.manager.ui.components.parseMarkdown
 
 /**
- * 隐私政策页：直接渲染打包进 assets 的 `privacy.md`。
+ * Privacy-policy page: render `privacy.md` bundled in assets.
  *
- * 内容与仓库根目录的 `docs/PRIVACY.md` 同一份（构建前由脚本/手工同步），
- * 这样「App 里的政策」和「GitHub 上的政策」不会各写一套、渐渐对不上。
- * 链接交给调用方处理（App 内置 WebView 或外部浏览器）。
+ * Content matches `docs/PRIVACY.md` in the repository root (synchronized by script or manually
+ * before building), so the in-app and GitHub policies do not drift apart.
+ * The caller handles links (in-app WebView or external browser).
  */
 @Composable
 fun PrivacyScreen(onNavigateBack: () -> Unit, onOpenUrl: (String) -> Unit) {

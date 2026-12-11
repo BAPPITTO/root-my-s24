@@ -1,26 +1,27 @@
 <?php
 /**
- * RootMyS24 公告（announcer）——公开接口，无需令牌
+ * RootMyS24 announcements (announcer) — public endpoint, no token required
  *
- * 数据源：同目录 announcements.json（人工编辑，或以后挂进 admin.php 的后台界面）。
- * App 拉取后渲染成卡片，只放行两种动作：
- *   - link   : 必须是 http/https，客户端用系统浏览器打开
- *   - action : 白名单内的应用内动作（check_update / open_settings / copy_text / dismiss）
+ * Data source: announcements.json in this directory (edited manually, or later through admin.php).
+ * The App renders fetched announcements as cards and allows only two actions:
+ *   - link   : must be an http/https URL, opened by the client's system browser
+ *   - action : an in-app action from the allowlist (check_update / open_settings / copy_text / dismiss)
  *
- * 服务端不做任何"下发任意 Intent/命令"的能力 —— 公告一旦能被注入，
- * 就等于给攻击者一个跳板，所以这里只输出数据，解释权永远在客户端白名单。
+ * The server cannot dispatch arbitrary Intents/commands. If announcements could be injected,
+ * that would provide an attacker with a foothold, so this endpoint only outputs data; the client
+ * allowlist remains the sole authority for interpreting it.
  *
- * 字段说明（items 里每一项）：
- *   id        必填，稳定唯一（客户端用它记录"已读/已关闭"，改 id 会让用户重新看到）
- *   level     info | warn | critical | update（决定卡片配色）
- *   title     必填，标题
- *   body      正文（纯文本，支持 \n 换行）
- *   link      可选，http/https 链接
- *   linkText  可选，链接按钮文案
- *   action    可选，白名单动作名
- *   actionText可选，动作按钮文案
- *   from      可选，YYYY-MM-DD，早于该日期不展示
- *   until     可选，YYYY-MM-DD，晚于该日期不展示（留空=长期有效）
+ * Field reference (each item in items):
+ *   id        required, stable and unique (the client tracks "read/dismissed" IDs; changing one shows it again)
+ *   level     info | warn | critical | update (determines card color)
+ *   title     required, title
+ *   body      body text (plain text; supports \n line breaks)
+ *   link      optional, http/https URL
+ *   linkText  optional, link button label
+ *   action    optional, allowlisted action name
+ *   actionText optional, action button label
+ *   from      optional, YYYY-MM-DD; not shown before this date
+ *   until     optional, YYYY-MM-DD; not shown after this date (blank = no expiry)
  */
 declare(strict_types=1);
 
@@ -29,7 +30,7 @@ header('Cache-Control: no-store');
 
 $file = __DIR__ . '/announcements.json';
 if (!is_file($file)) {
-    // 没有公告文件不算错误：返回空列表，客户端什么都不显示
+    // A missing announcements file is not an error: return an empty list for the client to hide.
     echo json_encode(['ok' => true, 'items' => []], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
     exit;
 }
@@ -41,7 +42,7 @@ if (!is_array($data)) {
     exit;
 }
 
-$raw = $data['items'] ?? $data;          // 允许直接是一个数组，或 {"items": [...]}
+$raw = $data['items'] ?? $data;          // Accept either a direct array or {"items": [...]}.
 if (!is_array($raw)) {
     $raw = [];
 }
@@ -55,10 +56,10 @@ foreach ($raw as $item) {
     $id = trim((string)($item['id'] ?? ''));
     $title = trim((string)($item['title'] ?? ''));
     if ($id === '' || $title === '') {
-        continue;                          // 缺 id/标题的条目直接忽略，不让客户端拿到半成品
+        continue;                          // Ignore entries without an ID or title; do not send incomplete items.
     }
 
-    // 生效区间：from 之后、until 之前（含当天）
+    // Active date range: on or after from, and on or before until.
     $from = trim((string)($item['from'] ?? ''));
     $until = trim((string)($item['until'] ?? ''));
     if ($from !== '' && $today < $from) {
@@ -80,7 +81,7 @@ foreach ($raw as $item) {
     ];
 }
 
-// 顺序即展示顺序：数据文件里越靠前越优先，客户端按数组顺序渲染
+// Array order is display order; entries earlier in the data file take priority.
 echo json_encode(
     ['ok' => true, 'count' => count($items), 'items' => $items],
     JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES

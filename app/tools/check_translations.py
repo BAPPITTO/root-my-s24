@@ -19,10 +19,10 @@ for f in sorted((base/'values').glob('strings*.xml')):
 
 # scripts that must not appear in a given language's text
 SCRIPT = {
- 'zh-rCN': r'[一-鿿]', 'zh-rTW': r'[一-鿿]',
+ 'zh-rCN': r'[\u4e00-\u9fff]', 'zh-rTW': r'[\u4e00-\u9fff]',
  'ru': r'[Ѐ-ӿ]', 'uk': r'[Ѐ-ӿ]',
 }
-CJK = re.compile(r'[一-鿿぀-ヿ]')
+CJK = re.compile(r'[\u4e00-\u9fff\u3040-\u30ff]')
 problems = 0
 LOCALE = re.compile(r'^[a-z]{2}(-r[A-Z]{2})?$')
 for d in sorted(base.glob('values-*')):

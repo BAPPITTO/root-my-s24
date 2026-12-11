@@ -9,82 +9,82 @@
 <resources>
     <string name="logs_title">ログ</string>
     <!-- Top bar actions -->
-    <string name="logs_word_wrap">長い行を折り返す</string>
-    <string name="logs_save">バグレポートを保存…</string>
-    <string name="logs_rotate">新しいログを開始…</string>
+    <string name="logs_word_wrap">Wrap long lines</string>
+    <string name="logs_save">Save a bug report…</string>
+    <string name="logs_rotate">Start a new log…</string>
     <!-- Search and filter -->
-    <string name="logs_search_hint">このログを検索</string>
+    <string name="logs_search_hint">Search this log</string>
     <string name="logs_filter">レベルとタグでフィルタリング</string>
     <string name="logs_filter_levels">レベル</string>
     <string name="logs_filter_tags">タグ</string>
-    <string name="logs_filter_clear">フィルターを解除</string>
-    <string name="logs_filter_scanning">画面に表示されている範囲を超えてフィルターが内容を認識できるよう、ファイル全体を読み込みます。</string>
+    <string name="logs_filter_clear">Clear filter</string>
+    <string name="logs_filter_scanning">Reading the whole file so the filter can see past what is on screen.</string>
     <!-- The counter under the search field -->
     <!-- Example: "lines 1 200–3 200 of 30 412" -->
-    <string name="logs_window">%3$d 行中 %1$d – %2$d 行</string>
+    <string name="logs_window">Lines %1$d–%2$d of %3$d</string>
     <plurals name="logs_matches">
-        <item quantity="other">一致する行: %1$d 行</item>
+        <item quantity="other">%1$d matching lines</item>
     </plurals>
-    <string name="logs_dropped">このログはビューアーがインデックスを作成できる長さを超えています。最も古い %1$d 行は表示されません。それらを保持するには、バグレポートを保存してください。</string>
-    <string name="logs_line_truncated">行を省略しました</string>
+    <string name="logs_dropped">This log is longer than the viewer indexes. The oldest %1$d lines are not shown; save a bug report to keep them.</string>
+    <string name="logs_line_truncated">line cut</string>
     <plurals name="logs_frames">
-        <item quantity="other">%1$d 段のスタック</item>
+        <item quantity="other">%1$d frames</item>
     </plurals>
     <!-- A multi-line message that is not a stack trace: a mount-argument report, a property dump. -->
     <plurals name="logs_more_lines">
-        <item quantity="other">続きが %1$d 行</item>
+        <item quantity="other">%1$d more lines</item>
     </plurals>
     <!-- The four distinct nothing-to-show states -->
-    <string name="logs_state_daemon_title">デーモンに接続できません</string>
-    <string name="logs_state_daemon_body">Vector が起動するまで、ログの状態は確認できません。[ホーム] のステータスリボンが緑色でないのも同じ理由です。</string>
+    <string name="logs_state_daemon_title">The log service is not reachable</string>
+    <string name="logs_state_daemon_body">Nothing is known about the log until the background service that streams it is running.</string>
     <string name="logs_state_nofile_title">ログファイルはまだありません</string>
-    <string name="logs_state_nofile_body">デーモンは実行されていますが、このログはまだ開かれていません。詳細ログの場合は通常、詳細ログの記録が無効になっています。</string>
-    <string name="logs_state_empty_title">このログは空です</string>
-    <string name="logs_state_empty_body">ファイルは存在しますが、まだ何も書き込まれていません。モジュールログでは、アクティビティがない (システムが静止) 状態の場合、このように表示されます。</string>
-    <string name="logs_state_nomatches_title">一致するログはありません</string>
-    <string name="logs_state_nomatches_body">ファイルにはログがありますが、現在のフィルターによってすべて除外されています。</string>
-    <string name="logs_state_failed_title">ログを読み込めませんでした</string>
-    <string name="logs_state_failed_body">デーモンから渡されたファイルを読み込めませんでした: %1$s</string>
-    <string name="logs_loading">インデックスを作成中…</string>
+    <string name="logs_state_nofile_body">The daemon is running but has not opened this log. For the verbose log that usually means verbose logging is off.</string>
+    <string name="logs_state_empty_title">This log is empty</string>
+    <string name="logs_state_empty_body">The file exists and nothing has been written to it. For the module log that is what a quiet system looks like.</string>
+    <string name="logs_state_nomatches_title">Nothing matches</string>
+    <string name="logs_state_nomatches_body">The file has content; the current filter excludes all of it.</string>
+    <string name="logs_state_failed_title">Could not read the log</string>
+    <string name="logs_state_failed_body">The daemon handed over a file that could not be read: %1$s</string>
+    <string name="logs_loading">Indexing…</string>
     <!-- Verbose logging -->
-    <string name="logs_verbose_switch">詳細ログ</string>
-    <string name="logs_verbose_enforced">実行中のデーモンにより、この設定は強制的に有効になっています。</string>
+    <string name="logs_verbose_switch">Verbose logging</string>
+    <string name="logs_verbose_enforced">The running daemon is forcing this on regardless.</string>
     <!-- Navigation within a long log -->
-    <string name="logs_jump_oldest">最も古い行へ移動</string>
-    <string name="logs_jump_newest">最も新しい行へ移動</string>
+    <string name="logs_jump_oldest">Jump to the oldest line</string>
+    <string name="logs_jump_newest">Jump to the newest line</string>
     <!-- Per-row actions -->
     <string name="logs_row_detail">UID %1$d・PID %2$d・TID %3$d</string>
     <!-- Starting a new log: the consequence, named -->
-    <string name="logs_rotate_title">新しいログを開始しますか？</string>
-    <string name="logs_rotate_body">何も削除されません。デーモンは現在のログを閉じて、新しいログへの記録を開始します。閉じられたログは、直近 10 件から外れるまで端末に残り、スワイプして確認できます。また、保存されたバグレポートにも引き続き含まれます。</string>
-    <string name="logs_rotate_confirm">新しいログを開始</string>
-    <string name="logs_rotate_done">新しいログが開始されました</string>
-    <string name="logs_rotate_unreachable">デーモンに接続できず、新しいログを開始できませんでした</string>
+    <string name="logs_rotate_title">Start a new log?</string>
+    <string name="logs_rotate_body">Nothing is deleted. The daemon closes the current part and starts a fresh one; the closed part stays on disk — a swipe away — until it ages out of the ten most recent, and a saved bug report still includes it.</string>
+    <string name="logs_rotate_confirm">Start a new log</string>
+    <string name="logs_rotate_done">A new log has been started</string>
+    <string name="logs_rotate_unreachable">Could not reach the daemon to start a new log</string>
     <string name="logs_cancel">キャンセル</string>
     <!-- Saving -->
-    <string name="logs_saving">ログ、クラッシュダンプ、dmesg を収集しています…</string>
-    <string name="logs_saved">バグレポートが保存されました</string>
-    <string name="logs_save_failed">バグレポートを保存できませんでした</string>
-    <string name="logs_save_failed_reason">バグレポートを保存できませんでした: %1$s</string>
-    <string name="logs_share">共有</string>
-    <string name="logs_filter_clear_tag">タグのフィルターを解除</string>
-    <string name="logs_settings">ログの設定</string>
-    <string name="logs_source_more">フレームワークのログも含める</string>
-    <string name="logs_source_less">モジュールのログのみ表示</string>
-    <string name="logs_verbose_summary">バグを報告する前に、これを有効にしてください。アプリは自身のログを読み取ることができるため、これを有効にしておくと、アプリが Vector を検出する手段の一つとなります。</string>
+    <string name="logs_saving">Collecting logs, tombstones and dmesg…</string>
+    <string name="logs_saved">Bug report saved</string>
+    <string name="logs_save_failed">Could not save the bug report</string>
+    <string name="logs_save_failed_reason">Could not save the bug report: %1$s</string>
+    <string name="logs_share">Share</string>
+    <string name="logs_filter_clear_tag">Clear the tag filter</string>
+    <string name="logs_settings">Log settings</string>
+    <string name="logs_source_more">Include the framework\'s own lines</string>
+    <string name="logs_source_less">Show module lines only</string>
+    <string name="logs_verbose_summary">Turn this on before reporting a bug. Apps can read their own logs, so leaving it on is one way an app can spot Vector.</string>
     <string name="logs_trace_title">スタックトレース</string>
-    <string name="logs_traces_inline">トレースをその場で開く</string>
-    <string name="logs_traces_inline_summary">その行の下にスタックトレースが展開されます。これを無効にすると、代わりに別の画面で開くようになります。</string>
-    <string name="logs_save_summary">両方のログを指定した zip ファイルに書き出します</string>
-    <string name="logs_rotate_summary">現在のログを閉じて、新しいログを開始します</string>
-    <string name="logs_part">分割ログ %1$d / %2$d</string>
-    <string name="logs_part_older">前の分割ログ</string>
-    <string name="logs_part_newer">次の分割ログ</string>
-    <string name="logs_clear">ログを消去…</string>
-    <string name="logs_clear_title">ログを消去しますか？</string>
-    <string name="logs_clear_body">端末のログバッファを空にします。すでに画面に表示されている行は、更新するまで残ります。新しい行は引き続き記録されます。</string>
-    <string name="logs_clear_summary">端末のログバッファを空にします</string>
-    <string name="logs_clear_confirm">消去</string>
-    <string name="logs_clear_done">ログを消去しました</string>
-    <string name="logs_clear_unreachable">ログを消去できませんでした</string>
+    <string name="logs_traces_inline">Open traces in place</string>
+    <string name="logs_traces_inline_summary">A stack trace unfolds under its line. Turn this off to open it on its own screen instead.</string>
+    <string name="logs_save_summary">Writes both logs to a zip you choose</string>
+    <string name="logs_rotate_summary">Closes the current part and starts a fresh one</string>
+    <string name="logs_part">part %1$d/%2$d</string>
+    <string name="logs_part_older">Older part</string>
+    <string name="logs_part_newer">Newer part</string>
+    <string name="logs_clear">Clear the log…</string>
+    <string name="logs_clear_title">Clear the log?</string>
+    <string name="logs_clear_body">This empties the device log buffer. Lines already on screen stay until you refresh; new lines are still captured.</string>
+    <string name="logs_clear_summary">Empties the device log buffer</string>
+    <string name="logs_clear_confirm">Clear</string>
+    <string name="logs_clear_done">The log has been cleared</string>
+    <string name="logs_clear_unreachable">Could not clear the log</string>
 </resources>

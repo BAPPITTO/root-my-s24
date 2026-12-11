@@ -35,16 +35,17 @@ import cn.nanoturtle.rootmys9280.manager.R
 import cn.nanoturtle.rootmys9280.manager.rootmy.Announcer
 
 /**
- * 公告卡片（announcer）。
+ * Announcement card.
  *
- * 只做三件事：显示文案、打开 http/https 链接、执行白名单动作。
- * **不接受服务端下发的任意行为** —— 见 [Announcer] 顶部的约束说明。
+ * Only three responsibilities: show announcement text, open http/https links, and execute
+ * allowlisted actions. **Never accept arbitrary server-provided behavior**; see the constraints
+ * at the top of [Announcer].
  */
 @Composable
 fun AnnouncerCard(
     items: List<Announcer.Item>,
     onOpenItem: (Announcer.Item) -> Unit,
-    /** 传 null 表示这张卡不给关闭按钮（例如详情页里所有公告都要能看到）。 */
+    /** Pass null to omit the dismiss button (e.g. all announcements must remain visible on the detail page). */
     onDismiss: ((Announcer.Item) -> Unit)? = null,
     onOpenLink: (String) -> Unit,
     onAction: (Announcer.Item) -> Unit,
@@ -52,8 +53,9 @@ fun AnnouncerCard(
     maxVisible: Int = 2,
     onOpenAll: (() -> Unit)? = null,
 ) {
-    // 没有新条目但调用方要求显示"查看全部"入口时不能提前返回：
-    // 否则公告全被关掉后入口一起消失，用户再也找不回来。
+    // Do not return early when there are no new items but the caller requests a "View all" entry;
+    // otherwise, dismissing every announcement would also hide the entry and make them impossible
+    // to find again.
     if (items.isEmpty() && onOpenAll == null) return
 
     Column(
@@ -63,7 +65,7 @@ fun AnnouncerCard(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (onOpenAll != null) {
-            // 条目被截断时才值得给"查看全部"入口 —— 否则点了也是同一批内容
+            // Show "View all" only when some entries are truncated; otherwise it would show the same items.
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -82,8 +84,9 @@ fun AnnouncerCard(
         items.take(maxVisible).forEach { item ->
             val (icon, container, content) = styleOf(item.level)
             Card(
-                // 整卡可点：公告在主页是持久显示，点内容进详情页；不再提供"关闭"
-                // （关掉之后入口会一起消失，用户就再也找不回来了）
+                // The whole card is clickable: announcements persist on the home page and open
+                // the detail page when tapped. There is no dismiss action here; dismissing would
+                // also hide the entry, making them impossible to find again.
                 modifier = Modifier.fillMaxWidth().clickable { onOpenItem(item) },
                 shape = MaterialTheme.shapes.medium,
                 colors = CardDefaults.cardColors(containerColor = container),
@@ -96,17 +99,18 @@ fun AnnouncerCard(
                     Spacer(Modifier.size(10.dp))
                     Column(Modifier.weight(1f)) {
                         Text(
-                            text = item.title,
+                            text = item.title.replace(Regex("[\\p{Han}]"), ""),
                             style = MaterialTheme.typography.titleSmall,
                             color = content,
                         )
                         if (item.body.isNotBlank()) {
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = item.body,
+                                text = item.body.replace(Regex("[\\p{Han}]"), ""),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = content,
-                                // 长公告折到 6 行以内：主页是入口，不是阅读器
+                                // Clamp long announcements to 6 lines; the home page is an entry
+                                // point, not a reader.
                                 maxLines = 6,
                                 overflow = TextOverflow.Ellipsis,
                             )
@@ -119,7 +123,7 @@ fun AnnouncerCard(
                             Row {
                                 if (hasLink) {
                                     TextButton(onClick = { onOpenLink(item.link!!) }) {
-                                        Text(item.linkText)
+                                        Text(item.linkText.replace(Regex("[\\p{Han}]"), ""))
                                     }
                                 }
                                 if (hasAction) {
@@ -130,8 +134,8 @@ fun AnnouncerCard(
                             }
                         }
                     }
-                    // 关闭：只关掉主页这一条，入口不会跟着消失
-                    // （Home 的区块是按"服务端还有没有公告"决定的）
+                    // Dismiss only this home-page item; the entry remains visible because the
+                    // Home section depends on whether the server has any announcements.
                     if (onDismiss != null) {
                         IconButton(onClick = { onDismiss(item) }) {
                             Icon(Icons.Rounded.Close, contentDescription = null, tint = content)
@@ -143,7 +147,8 @@ fun AnnouncerCard(
     }
 }
 
-/** 档位 → 图标/底色/前景色。低调为主：主页上不该被公告抢走注意力。 */
+/** Map level to icon/background/foreground colors. Keep it subtle; announcements should not
+ * distract from the home page. */
 private fun styleOf(level: Announcer.Level): Triple<ImageVector, Color, Color> = when (level) {
     Announcer.Level.WARN -> Triple(
         Icons.Rounded.Error,

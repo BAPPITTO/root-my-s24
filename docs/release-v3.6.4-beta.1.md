@@ -1,34 +1,34 @@
-# v3.6.4-beta.1（预发布）
+# v3.6.4-beta.1 (Pre-release)
 
-这是 **v3.6.4 的预发布**，给愿意帮忙验证的用户用，不是正式版。
+This is a **pre-release of v3.6.4** for users willing to help test; it is not a stable release.
 
-## 0x00 请重点验证两件事
+## 0x00 Two items to verify
 
-1. **issue #35：「禁用 KSU 模块」在 98260 路径生效了吗？**
-   用那个会导致 panic 的 eSIM 模块（或自建测试模块，service.sh 写文件）：
-   - 打开「禁用 KSU 模块」→ 用 98260 + 3.2.5 跑一次
-   - 日志里应出现 `module disabled: /data/adb/modules/<id>`
-   - 模块的 service.sh **不应该**被执行
-   - 验证完记得在 KSU 管理器里手动重新启用模块（disable 标记是持久的）
+1. **Issue #35: Does "Disable KSU modules" work on the 98260 path?**
+   Use the eSIM module that causes a panic (or a self-made test module whose service.sh writes a file):
+   - Enable "Disable KSU modules" → run once with 98260 + 3.2.5
+   - The log should contain `module disabled: /data/adb/modules/<id>`
+   - The module's service.sh **should not** run
+   - After testing, manually re-enable the module in the KSU manager (the disable marker persists)
 
-2. **DZJ3 target（PR #44 / issue #40）**
-   SM-S9280 国行 `S9280ZCS6DZJ3`（6.1.145）：
-   - 机型页应该能看到 DZJ3 条目（`tested=false`，需在设置里打开「启用未经测试的载荷」）
-   - 跑一次，把运行日志编号发到 issue #40
-   - 成功后会把 `tested` 改成 `true`
+2. **DZJ3 target (PR #44 / issue #40)**
+   Mainland China SM-S9280 `S9280ZCS6DZJ3` (6.1.145):
+   - The model page should show the DZJ3 entry (`tested=false`; enable "Show untested payloads" in settings)
+   - Run once and post the run-log ID in issue #40
+   - If successful, `tested` will be changed to `true`
 
-## 0x01 本版改动
+## 0x01 Changes in this release
 
-- **98260 per-target 载荷支持**：`samtimer/targets/<TAG>/libtimer` 优先于公共载荷（AIDL `setTargetTag`）
-- **第一个 per-target 目标：S9280ZCS6DZJ3**（社区 Reallyliked21 定标，手动 staging 真机验证通过，App 内待验证）
-- **#35 修复**：禁用 KSU 模块改为给模块目录写持久 `disable` 标记（不再 mv/恢复），日志按驱动版本区分（3.3.0 不会再谎称 ephemeral）
-- EZJ1 实测确认：`S928BXXS6EZJ1` 用 98260 + 3.2.5 可用（加进机型表）
-- CONTRIBUTING 补 98260 per-target 适配流程；issue 模板要求日志编号
+- **98260 per-target payload support**: `samtimer/targets/<TAG>/libtimer` takes precedence over the shared payload (AIDL `setTargetTag`)
+- **First per-target target: S9280ZCS6DZJ3** (calibrated by community member Reallyliked21; manual staging verified on a real device, pending in-app verification)
+- **#35 fix**: disabling KSU modules now writes a persistent `disable` marker to the module directory (no longer moves/restores it); logs distinguish driver versions (3.3.0 is no longer incorrectly described as ephemeral)
+- EZJ1 verified on a real device: `S928BXXS6EZJ1` works with 98260 + 3.2.5 (added to the model table)
+- Added the 98260 per-target adaptation process to CONTRIBUTING; issue templates now request the log ID
 
-## 0x02 注意
+## 0x02 Notes
 
-- `versionName` 会带 `-beta.<versionCode>`，正式版仍是裸版本号
-- 98260 依旧：一次开机只跑一次；3.3.0 驱动在 6.1.162 上不稳，别用
-- 遇到问题请贴运行日志编号（运行日志页 →「复制编号」）
+- `versionName` includes `-beta.<versionCode>`; stable releases continue to use the plain version number
+- 98260 remains limited to one run per boot; the 3.3.0 driver is unstable on 6.1.162, so do not use it
+- If you encounter a problem, include the run-log ID (Run Logs page → "Copy ID")
 
-NanoTurtle,2026/11/14
+NanoTurtle, 2026/11/14

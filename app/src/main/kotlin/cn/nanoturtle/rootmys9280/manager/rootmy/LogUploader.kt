@@ -12,29 +12,35 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 
 /**
- * 运行日志上报：把一次 Root 运行的日志与机型/固件元数据 POST 到自建收集服务。
+ * Run-log reporting: POST one Root run's log and device/firmware metadata to the self-hosted collection service.
  *
- * 设计上分两层，收集端换地址不用改代码：
- * - [DEFAULT_ENDPOINT] 是编译进包的默认地址（留空表示尚未配置，此时上传直接跳过并提示）。
- * - 运行时可经 [setEndpoint] 覆盖（写在 SharedPreferences 里），方便自建/迁移。
+ * Designed in two layers so the collection endpoint can be changed without modifying code:
+ * - [DEFAULT_ENDPOINT] is the default address compiled into the package (empty means unconfigured;
+ *   upload is skipped with a prompt).
+ * - It can be overridden at runtime with [setEndpoint] (stored in SharedPreferences), making
+ *   self-hosting/migration easier.
  *
- * 什么时候传由 [LogSharing] 决定：ALWAYS 自动传，MANUAL 由调用方先问用户，NEVER 一律不传。
- * 这里不读偏好、不做确认——只负责「给定内容和地址就发出去」，
- * 判断交给调用方，避免上报逻辑散落在两个地方。
+ * [LogSharing] determines when to upload: ALWAYS uploads automatically, MANUAL requires the
+ * caller to ask the user first, and NEVER does not upload.
+ * This class does not read preferences or request confirmation; it only sends given content to
+ * a given address. The caller handles the decision, preventing reporting logic from being split
+ * across multiple places.
  */
 object LogUploader {
 
     /**
-     * 自建日志收集服务的地址。
+     * Self-hosted log-collection service endpoint.
      *
-     * 域名必须是 `blog.nanoturtle.cn` 而非 `ntblog.cn`：服务器证书的 SAN 只包含前者，
-     * 用后者 Android 会因证书域名不匹配直接拒绝握手。
+     * The hostname must be `blog.nanoturtle.cn`, not `ntblog.cn`: the server certificate's SAN
+     * contains only the former, and Android rejects the handshake with a hostname mismatch for
+     * the latter.
      */
     const val DEFAULT_ENDPOINT = "https://blog.nanoturtle.cn/rms24_api/api.php"
 
     /**
-     * 收集端令牌。它编译进 APK，反编译即可拿到，因此只用于挡掉扫描器与误撞，
-     * 真正的防线在服务端：限流 + 异常行为记录（见 abuse_events 表）。
+     * Collection-service token. It is compiled into the APK and can be retrieved by decompiling
+     * it, so it only deters scanners and accidental requests. The real defenses are server-side:
+     * rate limiting and abnormal-behavior logging (see the abuse_events table).
      */
     private const val TOKEN = "Rms24Up_7Kq2Xm9Vw4Nz8Bd5Ht3Lp6"
 
@@ -43,10 +49,11 @@ object LogUploader {
     private const val KEY_INSTALL_ID = "install_id"
 
     /**
-     * 本机标识：首次调用时生成的随机 UUID，之后固定不变。
+     * Local identifier: a random UUID generated on first use and kept stable thereafter.
      *
-     * 用随机 UUID 而不是 ANDROID_ID/序列号这类硬件标识：既能按机器聚合日志、
-     * 按机器限流，又不携带任何可跨应用关联的硬件信息。
+     * Use a random UUID instead of hardware identifiers such as ANDROID_ID or the serial number:
+     * logs can still be grouped and rate-limited per device without including hardware data
+     * that can be correlated across apps.
      */
     fun installId(context: Context): String {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -56,7 +63,8 @@ object LogUploader {
         return generated
     }
 
-    /** 单次运行日志通常几十 KB，10 秒足够；失败不重试，避免在弱网下拖住 UI。 */
+    /** A run log is usually tens of KB, so 10 seconds is enough; do not retry on failure to
+     * avoid delaying the UI on a weak network. */
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectTimeout(10, TimeUnit.SECONDS)
@@ -83,12 +91,13 @@ object LogUploader {
     fun isConfigured(context: Context): Boolean = endpoint(context).isNotBlank()
 
     /**
-     * 上报一次运行的日志。
+     * Upload one run's log.
      *
-     * @param log 完整日志文本（含头部版本信息，便于收集端直接归档）。
-     * @param buildTag 机型/固件标识，如 `S9280ZCS6DZF2`，用于按固件聚合分析。
-     * @param outcome 结果简述（成功/失败阶段），便于收集端先做粗筛。
-     * @return 成功返回 null，失败返回可直接展示给用户的原因。
+     * @param log Complete log text (including version information in the header, so the collection
+     * service can archive it directly).
+     * @param buildTag Device/firmware identifier, e.g. `S9280ZCS6DZF2`, used for per-firmware analysis.
+     * @param outcome Brief outcome (success/failure stage), allowing the collection service to filter it.
+     * @return null on success; on failure, a reason that can be shown directly to the user.
      */
     suspend fun upload(
         context: Context,
@@ -112,16 +121,19 @@ object LogUploader {
     }
 
     /**
-     * 提交问题反馈。
+     * Submit issue feedback.
      *
-     * 与日志上报走同一个端点、同一套令牌与限流，但落到独立的 feedback 表：
-     * 反馈是用户主动填的，带着「问题类型 + 结构化环境信息」，比纯日志更好定位。
+     * Uses the same endpoint, token, and rate limits as log reporting, but writes to the separate
+     * feedback table. Feedback is entered by the user and includes an issue type and structured
+     * environment information, making it easier to diagnose than a log alone.
      *
-     * @param info 结构化环境信息（机型/固件/内核/授权方式/省电状态…），键值对直接带给服务端。
-     * @param log 附带的运行日志；用户没勾选时传 null。
-     * @return 成功返回 null，失败返回可直接展示的原因。
+     * @param info Structured environment information (device/firmware/kernel/authorization method/
+     * battery-saver status, etc.); key-value pairs are sent directly to the server.
+     * @param log Attached run log; null if the user did not select it.
+     * @return null on success; on failure, a reason that can be shown directly to the user.
      */
-    /** 反馈提交结果：成功时携带 id + token（查询凭据），失败时携带 error。 */
+    /** Feedback submission result: contains id + token (lookup credentials) on success and
+     * error on failure. */
     data class FeedbackResult(val error: String?, val id: Int?, val token: String?) {
         companion object {
             fun ok(id: Int, token: String) = FeedbackResult(null, id, token)
@@ -130,12 +142,14 @@ object LogUploader {
     }
 
     /**
-     * 反馈详情与开发者回复的查询结果。
+     * Result of querying feedback details and developer replies.
      *
-     * 早先这里只返回 `String?`：**无回复 / 查询失败 / 记录已删除**全都被折成 null，
-     * 界面上只能显示「暂无回复」。用户会误以为开发者一直没回，实际可能只是网络失败。
-     * 现在用 [Status] 把四种情况分开，并把服务端一并返回的 kind/note/时间带上，
-     * 让「我的反馈」列表能显示是哪一条、什么时候提交的、有没有回复。
+     * Previously, this returned only `String?`, collapsing **no reply / lookup failure / deleted
+     * record** into null, so the UI could show only "No reply yet". Users might think the
+     * developer had not replied when the actual problem was a network failure.
+     * [Status] now distinguishes four cases and includes kind/note/timestamps returned by the
+     * server, so the "My feedback" list can show which issue it is, when it was submitted, and
+     * whether it has a reply.
      */
     data class FeedbackReply(
         val status: Status,
@@ -147,25 +161,25 @@ object LogUploader {
         val error: String = "",
     ) {
         enum class Status {
-            /** 开发者已回复。 */
+            /** Developer has replied. */
             REPLIED,
 
-            /** 已收到反馈，尚未回复。 */
+            /** Feedback received; no reply yet. */
             PENDING,
 
-            /** 服务端没有这条记录（例如被清理），凭据已失效。 */
+            /** The server has no such record (e.g. it was cleaned up); credentials are no longer valid. */
             NOT_FOUND,
 
-            /** 查询本身失败（网络/服务端异常），可重试。 */
+            /** Lookup itself failed (network/server error); can be retried. */
             ERROR,
         }
     }
 
     /**
-     * 提交问题反馈，返回 [FeedbackResult]。
+     * Submit issue feedback and return [FeedbackResult].
      *
-     * 服务端成功时返回 `{ok, id, token}` —— token 是用户日后查询这条反馈
-     * 是否有开发者回复的凭据，只在此刻返回一次，App 必须本地保存。
+     * On success, the server returns `{ok, id, token}`. The token is the credential the user
+     * needs to check later for a developer reply, is returned only once, and must be saved locally.
      */
     suspend fun sendFeedback(
         context: Context,
@@ -186,15 +200,16 @@ object LogUploader {
     }
 
     /**
-     * 凭本地凭据拉取反馈详情与开发者回复。
+     * Fetch feedback details and developer replies using local credentials.
      *
-     * 服务端 `feedback_get` 返回 `{ok,id,kind,note,received_at,reply,replied_at}`，
-     * 凭据无效时返回 404 `not_found`。
+     * The server's `feedback_get` returns `{ok,id,kind,note,received_at,reply,replied_at}`;
+     * invalid credentials return 404 `not_found`.
      *
-     * ⚠ **必须 `withContext(Dispatchers.IO)`**：底层 OkHttp `execute()` 是阻塞调用。
-     * 此前这里没有切换线程，而界面是从 `rememberCoroutineScope()`（Main 调度器）调用的，
-     * Android 会抛 `NetworkOnMainThreadException`，又被 `runCatching` 静默吞掉，
-     * 结果就是**任何反馈都永远显示「暂无回复」**——这正是「回复接收没做好」的根因。
+     * ⚠ **Must use `withContext(Dispatchers.IO)`**: the underlying OkHttp `execute()` call blocks.
+     * Previously, this did not switch threads and was called from the UI via
+     * `rememberCoroutineScope()` (Main dispatcher), so Android threw NetworkOnMainThreadException.
+     * `runCatching` then swallowed it silently, meaning **all feedback always displayed "No reply
+     * yet"**—the root cause of replies not appearing.
      */
     suspend fun fetchFeedbackReply(context: Context, token: String): FeedbackReply =
         withContext(Dispatchers.IO) {
@@ -242,7 +257,8 @@ object LogUploader {
                 }
         }
 
-    /** 发 POST，同时拿到 HTTP 状态码与响应体（用于区分 404 与其它失败）；网络异常返回 null。 */
+    /** POST and return the HTTP status code and response body (to distinguish 404 from other
+     * failures); return null on network errors. */
     private fun postBodyRawDetailed(url: String, payload: String): Pair<Int, String>? =
         runCatching {
             val request =
@@ -258,10 +274,10 @@ object LogUploader {
             .getOrNull()
 
     /**
-     * 连通性自检：只让服务端确认「能连上数据库」，不写入任何日志。
-     * 供设置里的调试项使用。
+     * Connectivity check: ask the server only to confirm that it can connect to the database;
+     * do not write any logs. Used by the debug option in Settings.
      *
-     * @return 成功返回服务端版本描述，失败返回可直接展示的原因。
+     * @return Server-version description on success, or a reason that can be shown directly to the user.
      */
     suspend fun ping(context: Context): String? {
         val url = endpoint(context)
@@ -271,15 +287,16 @@ object LogUploader {
     }
 
     /**
-     * 每次请求都要带的公共字段：令牌 + 本机标识 + 机型 + **构建身份**。
+     * Common fields required for every request: token + local ID + device model + **build identity**.
      *
-     * `pkg` / `sig` 是给服务端分辨「官方构建」与「第三方自行编译的构建」用的。
-     * 本仓库经常被 fork 后自行发布，那些版本若沿用官方上传地址，会把运行统计
-     * 混进官方数据里；服务端此前只能看到机型与版本号，无从分辨。
+     * `pkg` / `sig` let the server distinguish **official builds** from **third-party self-compiled
+     * builds**. This repository is frequently forked and self-released; if those versions keep
+     * the official upload endpoint, their runtime statistics are mixed with official data. The
+     * server previously saw only device model and version, so it could not distinguish them.
      *
-     * 判据用 APK 签名证书指纹，因为它是客户端**无法伪造成官方**的那一项
-     * （详见 [BuildOrigin]）。服务端按它把记录标成 official / third_party，
-     * 统计时默认只算 official。
+     * Use the APK signing-certificate fingerprint as the criterion, because it is the one thing
+     * clients **cannot forge to appear official** (see [BuildOrigin]). The server labels records
+     * official / third_party based on it and counts only official records by default.
      */
     private fun basePayload(context: Context): JSONObject =
         JSONObject()
@@ -294,7 +311,7 @@ object LogUploader {
             .put("sig", BuildOrigin.signatureSha256(context) ?: "")
             .put("origin", if (BuildOrigin.isOfficial(context)) "official" else "third_party")
 
-    /** 发一次 POST。成功返回 null，失败返回原因（含服务端的 error 字段）。 */
+    /** Send one POST. Returns null on success or the failure reason (including the server's error field). */
     private fun post(url: String, payload: String): String? =
         runCatching {
                 val request =
@@ -306,8 +323,8 @@ object LogUploader {
                 client.newCall(request).execute().use { response ->
                     if (response.isSuccessful) null
                     else {
-                        // 服务端失败时带 {ok:false,error:"..."}，优先把它展示出来，
-                        // 否则用户只能看到一个光秃秃的 HTTP 码
+                        // On failure, the server includes {ok:false,error:"..."}; show it first,
+                        // otherwise the user sees only a bare HTTP code.
                         val body = runCatching { response.body?.string().orEmpty() }.getOrDefault("")
                         val reason =
                             runCatching { JSONObject(body).optString("error") }
@@ -319,7 +336,7 @@ object LogUploader {
             }
             .getOrElse { it.message ?: it.javaClass.simpleName }
 
-    /** 发 POST，成功返回原始响应体（字符串），失败返回 null。 */
+    /** POST and return the raw response body (string) on success, or null on failure. */
     private fun postBodyRaw(url: String, payload: String): String? =
         runCatching {
             val request =
@@ -333,7 +350,7 @@ object LogUploader {
             }
         }.getOrNull()
 
-    /** 发 POST 并解析反馈结果（{ok,id,token} 或 {ok:false,error}）。 */
+    /** POST and parse the feedback result ({ok,id,token} or {ok:false,error}). */
     private fun postBody(url: String, payload: String): FeedbackResult =
         runCatching {
             val request =

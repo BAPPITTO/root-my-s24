@@ -1,24 +1,25 @@
 <?php
 /**
- * RootMyS24 讨论区（网页版）
+ * RootMyS24 forum (web version)
  *
- * 两层身份：
- *   1) 准入层 —— forum_gate.php 签发的短期票据（?t=…）；首次进来后下发同签名的会话
- *      cookie（滑动续期），所以 WebView 里逛久了不会被踢回口令页。
- *   2) 用户层 —— 用户名 + 密码的账号（forum_users）。登录后发言署名、可点赞、
- *      管理自己的帖子、有个人主页；未登录也能浏览与匿名发言。
+ * Two identity layers:
+ *   1) Access layer — short-lived ticket (?t=…) issued by forum_gate.php; a session cookie
+ *      with the same signature is issued on first visit and renewed as needed, so long WebView
+ *      sessions do not return to the passphrase screen.
+ *   2) User layer — username/password accounts (forum_users). Signed-in users can post under
+ *      their names, like posts, manage their posts, and have profiles; visitors can browse and post anonymously.
  *
- * 数据：forum_users / forum_threads / forum_posts / forum_likes / forum_bans / forum_rate
- *      （forum_db.php 自动建表与迁移）
- * 本文件不含任何凭据：密钥在 forum_secret.php，数据库账号在 db_secret.php。
+ * Data: forum_users / forum_threads / forum_posts / forum_likes / forum_bans / forum_rate
+ *       (tables and migrations are handled by forum_db.php)
+ * This file contains no credentials: the key is in forum_secret.php and database credentials in db_secret.php.
  */
 declare(strict_types=1);
 require __DIR__ . '/forum_db.php';
 
-const F_SESSION_TTL   = 12 * 3600;      // 闸门会话 cookie
-const F_USER_TTL      = 30 * 86400;     // 登录态 cookie
-const F_PAGE_SIZE     = 20;             // 主题列表每页
-const F_POSTS_PAGE    = 30;             // 主题内每页楼层
+const F_SESSION_TTL   = 12 * 3600;      // Gate session cookie
+const F_USER_TTL      = 30 * 86400;     // Signed-in user cookie
+const F_PAGE_SIZE     = 20;             // Threads per list page
+const F_POSTS_PAGE    = 30;             // Posts per thread page
 
 $secretFile = __DIR__ . '/forum_secret.php';
 $secret = is_file($secretFile) ? (array)require $secretFile : [];
@@ -28,7 +29,7 @@ $nonce = rtrim(strtr(base64_encode(random_bytes(12)), '+/', '-_'), '=');
 $cookiePath = dirname($_SERVER['SCRIPT_NAME'] ?? '/') ?: '/';
 $isHttps = !empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off';
 
-/** 签名/校验：base64url(payload).HMAC(payload) */
+/** Sign/verify: base64url(payload).HMAC(payload). */
 function f_sign(string $key, array $payload): string
 {
     $json = json_encode($payload, JSON_UNESCAPED_UNICODE);
@@ -56,7 +57,7 @@ function f_verify(string $token, string $key): array
     return [$data, ''];
 }
 
-// ── 准入层 ────────────────────────────────────────────────────
+// ── Access layer ──────────────────────────────────────────────
 $ticketRaw = (string)($_GET['t'] ?? $_POST['t'] ?? '');
 $gateOk = false;
 $reason = 'no_secret';
@@ -91,7 +92,7 @@ if (!headers_sent()) {
     );
 }
 
-// ── 用户层 ────────────────────────────────────────────────────
+// ── User layer ────────────────────────────────────────────────
 $pdo = null;
 $user = null;
 $installBanned = null;
@@ -103,7 +104,7 @@ if ($gateOk) {
         $pdo = rms24_db();
         rms24_schema($pdo);
 
-        // 会话 cookie 滑动续期
+        // Renew the session cookie on activity.
         setcookie('rms24f', f_sign($hmacKey, ['exp' => time() + $sessionTtl, 'i' => $install]), [
             'expires' => time() + $sessionTtl, 'path' => $cookiePath,
             'httponly' => true, 'secure' => $isHttps, 'samesite' => 'Lax',
@@ -112,7 +113,7 @@ if ($gateOk) {
         [$u, ] = f_verify((string)($_COOKIE['rms24u'] ?? ''), $hmacKey);
         if ($u !== null) {
             $cand = forum_user($pdo, (int)($u['uid'] ?? 0));
-            // token_version 对不上 = 已被强制下线（改密码/管理员踢出）
+            // A token_version mismatch means the session was revoked (password changed or an admin logged the user out).
             if ($cand && (int)$cand['token_version'] === (int)($u['tv'] ?? -1)) {
                 $user = $cand;
                 $userBanned = (int)$user['banned'] === 1;
@@ -137,7 +138,7 @@ if ($gateOk) {
 
 $canPost = $gateOk && $installBanned === null && !$userBanned;
 
-// ── 写操作 ────────────────────────────────────────────────────
+// ── Write operations ──────────────────────────────────────────
 if ($gateOk && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
     $action = (string)($_POST['action'] ?? '');
     $ipHash = substr(hash('sha256', (string)($_SERVER['REMOTE_ADDR'] ?? '') . '|rms24'), 0, 16);
@@ -146,13 +147,13 @@ if ($gateOk && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         exit;
     };
 
-    // 登录/注册不需要 CSRF（此时还没有身份），其余动作都要
+    // Login/registration do not need CSRF protection (there is no identity yet); all other actions do.
     $needCsrf = !in_array($action, ['login', 'register'], true);
     if ($needCsrf && !hash_equals($csrf, (string)($_POST['csrf'] ?? ''))) {
         $back('m=badcsrf');
     }
 
-    // ── 注册 ──
+    // ── Registration ──
     if ($action === 'register') {
         if (forum_rate_limit($pdo, 'reg_ip', $ipHash, 6, 3600)) {
             $back('v=register&m=ratelimited');
@@ -165,23 +166,23 @@ if ($gateOk && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $back('v=register&m=' . urlencode($err));
         }
         if (strlen($pass) < 6 || strlen($pass) > 72) {
-            $back('v=register&m=' . urlencode('密码需要 6–72 位'));
+            $back('v=register&m=' . urlencode('Password must be 6–72 characters'));
         }
         if ($pass !== $pass2) {
-            $back('v=register&m=' . urlencode('两次输入的密码不一致'));
+            $back('v=register&m=' . urlencode('The passwords do not match'));
         }
         if (forum_user_by_name($pdo, $name)) {
-            $back('v=register&m=' . urlencode('用户名已被占用'));
+            $back('v=register&m=' . urlencode('That username is already taken'));
         }
         $now = rms24_now();
-        // 第一个注册的账号给管理员角色，方便单人站长自用；其余一律普通用户
+        // Give the first registered account the admin role for a solo site owner; all others are regular users.
         $isFirstUser = (int)$pdo->query('SELECT COUNT(*) FROM forum_users')->fetchColumn() === 0;
         try {
             $pdo->prepare(
                 'INSERT INTO forum_users (username, pass_hash, role, created_at, last_seen) VALUES (?, ?, ?, ?, ?)'
             )->execute([$name, password_hash($pass, PASSWORD_DEFAULT), $isFirstUser ? 'admin' : 'user', $now, $now]);
         } catch (Throwable $e) {
-            $back('v=register&m=' . urlencode('注册失败，请换个用户名'));
+            $back('v=register&m=' . urlencode('Registration failed; try another username'));
         }
         $uid = (int)$pdo->lastInsertId();
         $fresh = forum_user($pdo, $uid);
@@ -192,22 +193,22 @@ if ($gateOk && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $back('v=me&m=welcome');
     }
 
-    // ── 登录 ──
+    // ── Login ──
     if ($action === 'login') {
         $name = forum_clean_line((string)($_POST['username'] ?? ''), 16);
         $pass = (string)($_POST['password'] ?? '');
         if (forum_rate_limit($pdo, 'login_ip', $ipHash, 20, 900)
             || forum_rate_limit($pdo, 'login_user', strtolower($name), 10, 900)) {
-            $back('v=login&m=' . urlencode('尝试过于频繁，请稍后再试'));
+            $back('v=login&m=' . urlencode('Too many attempts; try again later'));
         }
         $cand = forum_user_by_name($pdo, $name);
         if (!$cand || !password_verify($pass, (string)$cand['pass_hash'])) {
-            $back('v=login&m=' . urlencode('用户名或密码不正确'));
+            $back('v=login&m=' . urlencode('Incorrect username or password'));
         }
-        // 封禁账号直接拒绝登录（未登录仍可浏览），并把理由告诉本人
+        // Reject banned accounts from signing in (browsing while signed out remains allowed) and show the reason.
         if ((int)$cand['banned'] === 1) {
             $why = trim((string)$cand['ban_reason']);
-            $back('v=login&m=' . urlencode('该账号已被封禁' . ($why !== '' ? '：' . $why : '')));
+            $back('v=login&m=' . urlencode('This account is banned' . ($why !== '' ? ': ' . $why : '')));
         }
         $pdo->prepare('UPDATE forum_users SET last_seen = ? WHERE id = ?')->execute([rms24_now(), (int)$cand['id']]);
         setcookie('rms24u', f_sign($hmacKey, ['uid' => (int)$cand['id'], 'tv' => (int)$cand['token_version'], 'exp' => time() + F_USER_TTL]), [
@@ -217,7 +218,7 @@ if ($gateOk && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $back('m=login');
     }
 
-    // ── 退出 ──
+    // ── Sign out ──
     if ($action === 'logout') {
         setcookie('rms24u', '', ['expires' => time() - 3600, 'path' => $cookiePath]);
         $back('m=logout');
@@ -227,7 +228,7 @@ if ($gateOk && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $back('m=banned');
     }
 
-    // ── 发主题 ──
+    // ── Create a thread ──
     if ($action === 'new_thread') {
         $title = forum_clean_line((string)($_POST['title'] ?? ''), 80);
         $body = forum_clean_text((string)($_POST['body'] ?? ''), 8000);
@@ -236,10 +237,10 @@ if ($gateOk && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $topic = 'other';
         }
         if (mb_strlen($title) < 4) {
-            $back('m=' . urlencode('标题至少 4 个字'));
+            $back('m=' . urlencode('Title must be at least 4 characters'));
         }
         if (mb_strlen($body) < 4) {
-            $back('m=' . urlencode('正文至少 4 个字'));
+            $back('m=' . urlencode('Post must be at least 4 characters'));
         }
         if (forum_too_fast($pdo, $install, 20, (int)($user['id'] ?? 0))) {
             $back('m=toofast');
@@ -266,7 +267,7 @@ if ($gateOk && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $back('v=t&id=' . $newId . '&m=posted');
     }
 
-    // ── 回复 ──
+    // ── Reply ──
     if ($action === 'reply') {
         $threadId = (int)($_POST['thread_id'] ?? 0);
         $body = forum_clean_text((string)($_POST['body'] ?? ''), 8000);
@@ -280,7 +281,7 @@ if ($gateOk && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             $back('v=t&id=' . $threadId . '&m=locked');
         }
         if (mb_strlen($body) < 2) {
-            $back('v=t&id=' . $threadId . '&m=' . urlencode('回复至少 2 个字'));
+            $back('v=t&id=' . $threadId . '&m=' . urlencode('Reply must be at least 2 characters'));
         }
         if (forum_too_fast($pdo, $install, 15, (int)($user['id'] ?? 0))) {
             $back('v=t&id=' . $threadId . '&m=toofast');
@@ -304,11 +305,11 @@ if ($gateOk && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $back('v=t&id=' . $threadId . '&p=' . $lastPage . '&m=replied#bottom');
     }
 
-    // ── 点赞（需登录） ──
+    // ── Like (sign-in required) ──
     if ($action === 'like') {
         $pid = (int)($_POST['post_id'] ?? 0);
         if (!$user) {
-            $back('v=t&id=' . (int)($_POST['thread_id'] ?? 0) . '&m=' . urlencode('点赞需要先登录'));
+            $back('v=t&id=' . (int)($_POST['thread_id'] ?? 0) . '&m=' . urlencode('Sign in to like posts'));
         }
         $st = $pdo->prepare('SELECT id, thread_id, user_id FROM forum_posts WHERE id = ? AND hidden = 0 LIMIT 1');
         $st->execute([$pid]);
@@ -335,18 +336,18 @@ if ($gateOk && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $back('v=t&id=' . (int)$post['thread_id'] . '&m=liked#p' . $pid);
     }
 
-    // ── 删自己的帖子/主题（软隐藏） ──
+    // ── Delete your own post/thread (soft hide) ──
     if ($action === 'del_own_post' && $user) {
         $pid = (int)($_POST['post_id'] ?? 0);
         $st = $pdo->prepare('SELECT id, thread_id FROM forum_posts WHERE id = ? AND user_id = ? LIMIT 1');
         $st->execute([$pid, (int)$user['id']]);
         $post = $st->fetch();
         if (!$post) {
-            $back('m=' . urlencode('只能删除自己的回复'));
+            $back('m=' . urlencode('You can only delete your own replies'));
         }
         $pdo->prepare('UPDATE forum_posts SET hidden = 1 WHERE id = ?')->execute([$pid]);
         $pdo->prepare('UPDATE forum_threads SET posts = GREATEST(posts - 1, 1) WHERE id = ?')->execute([(int)$post['thread_id']]);
-        $back('v=t&id=' . (int)$post['thread_id'] . '&m=' . urlencode('已删除你的回复'));
+        $back('v=t&id=' . (int)$post['thread_id'] . '&m=' . urlencode('Your reply has been deleted'));
     }
 
     if ($action === 'del_own_thread' && $user) {
@@ -354,30 +355,30 @@ if ($gateOk && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
         $st = $pdo->prepare('SELECT id FROM forum_threads WHERE id = ? AND user_id = ? LIMIT 1');
         $st->execute([$tid, (int)$user['id']]);
         if (!$st->fetch()) {
-            $back('m=' . urlencode('只能删除自己的主题'));
+            $back('m=' . urlencode('You can only delete your own threads'));
         }
         $pdo->prepare('UPDATE forum_threads SET hidden = 1 WHERE id = ?')->execute([$tid]);
         $pdo->prepare('UPDATE forum_posts SET hidden = 1 WHERE thread_id = ?')->execute([$tid]);
-        $back('m=' . urlencode('已删除你的主题'));
+        $back('m=' . urlencode('Your thread has been deleted'));
     }
 
-    // ── 资料与密码 ──
+    // ── Profile and password ──
     if ($action === 'save_profile' && $user) {
         $bio = forum_clean_line((string)($_POST['bio'] ?? ''), 140);
         $pdo->prepare('UPDATE forum_users SET bio = ? WHERE id = ?')->execute([$bio, (int)$user['id']]);
-        $back('v=me&m=' . urlencode('资料已保存'));
+        $back('v=me&m=' . urlencode('Profile saved'));
     }
 
     if ($action === 'save_password' && $user) {
         $old = (string)($_POST['old_password'] ?? '');
         $new = (string)($_POST['new_password'] ?? '');
         if (!password_verify($old, (string)$user['pass_hash'])) {
-            $back('v=me&m=' . urlencode('当前密码不正确'));
+            $back('v=me&m=' . urlencode('Current password is incorrect'));
         }
         if (strlen($new) < 6 || strlen($new) > 72) {
-            $back('v=me&m=' . urlencode('新密码需要 6–72 位'));
+            $back('v=me&m=' . urlencode('New password must be 6–72 characters'));
         }
-        // 改密码 = 递增 token_version，其它设备上的登录态立即失效
+        // Changing the password increments token_version and immediately invalidates sessions on other devices.
         $pdo->prepare('UPDATE forum_users SET pass_hash = ?, token_version = token_version + 1 WHERE id = ?')
             ->execute([password_hash($new, PASSWORD_DEFAULT), (int)$user['id']]);
         $fresh = forum_user($pdo, (int)$user['id']);
@@ -385,13 +386,13 @@ if ($gateOk && ($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') {
             'expires' => time() + F_USER_TTL, 'path' => $cookiePath,
             'httponly' => true, 'secure' => $isHttps, 'samesite' => 'Lax',
         ]);
-        $back('v=me&m=' . urlencode('密码已更新，其它设备已退出登录'));
+        $back('v=me&m=' . urlencode('Password updated; other devices have been signed out'));
     }
 
     $back('m=badaction');
 }
 
-// ── 读视图 ────────────────────────────────────────────────────
+// ── Read views ────────────────────────────────────────────────
 $view = (string)($_GET['v'] ?? 'list');
 if ($view === 'me' && $user === null) {
     $view = 'login';
@@ -477,7 +478,7 @@ if ($gateOk) {
             $profilePosts = $st->fetchAll();
         }
     } elseif ($view === 'login' || $view === 'register') {
-        // 表单页，无需查询
+        // Form view; no query is needed.
     } else {
         $view = 'list';
         $where = ['t.hidden = 0'];
@@ -515,16 +516,16 @@ if ($gateOk) {
 }
 
 $flashMap = [
-    'posted' => ['ok', '已发布，感谢分享。'], 'replied' => ['ok', '回复已发布。'],
-    'login' => ['ok', '已登录。'], 'logout' => ['ok', '已退出登录。'],
-    'welcome' => ['ok', '注册成功，欢迎加入！'], 'liked' => ['ok', '已更新点赞。'],
-    'toofast' => ['err', '发得太快了，请稍等十几秒。'],
-    'ratelimited' => ['err', '一小时内的操作次数已达上限，请稍后再来。'],
-    'locked' => ['err', '该主题已被锁定，不能回复。'],
-    'banned' => ['err', '当前账号或标识已被限制发言。'],
-    'notfound' => ['err', '主题不存在或已删除。'],
-    'badcsrf' => ['err', '页面已过期，请刷新后重试。'],
-    'badaction' => ['err', '无法识别的操作。'],
+    'posted' => ['ok', 'Posted successfully. Thanks for sharing.'], 'replied' => ['ok', 'Reply posted.'],
+    'login' => ['ok', 'Signed in.'], 'logout' => ['ok', 'Signed out.'],
+    'welcome' => ['ok', 'Registration complete. Welcome!'], 'liked' => ['ok', 'Like updated.'],
+    'toofast' => ['err', 'You are posting too quickly; please wait a few seconds.'],
+    'ratelimited' => ['err', 'You have reached the action limit for this hour; try again later.'],
+    'locked' => ['err', 'This thread is locked and cannot be replied to.'],
+    'banned' => ['err', 'This account or device is restricted from posting.'],
+    'notfound' => ['err', 'This thread does not exist or has been deleted.'],
+    'badcsrf' => ['err', 'This page has expired; refresh and try again.'],
+    'badaction' => ['err', 'Unrecognized action.'],
 ];
 $m = (string)($_GET['m'] ?? '');
 $flash = $flashErr = '';
@@ -533,7 +534,7 @@ if ($m !== '') {
         [$kind, $text] = $flashMap[$m];
         $kind === 'ok' ? $flash = $text : $flashErr = $text;
     } else {
-        $flashErr = $m;   // 动态文案（注册校验等）
+        $flashErr = $m;   // Dynamic messages (such as registration validation).
     }
 }
 ?><!doctype html>
@@ -542,7 +543,7 @@ if ($m !== '') {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<title><?= $thread ? fh((string)$thread['title']) . ' · ' : '' ?>RootMyS24 讨论区</title>
+<title><?= $thread ? fh((string)$thread['title']) . ' · ' : '' ?>RootMyS24 Forum</title>
 <style>
   :root{
     --bg:#f5f6f8; --card:#fff; --card2:#fafbfc; --line:#e3e6ec; --line2:#eef1f5;
@@ -569,7 +570,7 @@ if ($m !== '') {
   .row-between{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
   .sp{flex:1}
 
-  /* 顶栏 */
+  /* Header */
   .top{position:sticky;top:0;z-index:20;background:color-mix(in srgb,var(--bg) 86%,transparent);
        backdrop-filter:saturate(1.7) blur(12px);border-bottom:1px solid var(--line);
        padding:calc(9px + env(safe-area-inset-top)) 0 9px}
@@ -604,7 +605,7 @@ if ($m !== '') {
   .flash.ok{background:color-mix(in srgb,var(--ok) 10%,transparent);border-color:color-mix(in srgb,var(--ok) 38%,transparent);color:var(--ok)}
   .flash.err{background:color-mix(in srgb,var(--err) 10%,transparent);border-color:color-mix(in srgb,var(--err) 38%,transparent);color:var(--err)}
 
-  /* 概览 + 工具条 */
+  /* Overview + toolbar */
   .hero{background:linear-gradient(180deg,color-mix(in srgb,var(--accent) 8%,transparent),transparent);
        border:1px solid var(--line);border-radius:var(--radius);padding:16px 16px 14px;margin-bottom:14px;box-shadow:var(--shadow)}
   .hero h1{margin:0 0 4px;font-size:18px;letter-spacing:-.2px}
@@ -630,7 +631,7 @@ if ($m !== '') {
   .grid{display:grid;gap:10px;grid-template-columns:1fr}
   @media(min-width:640px){ .grid.two{grid-template-columns:1fr 1fr} }
 
-  /* 主题列表 */
+  /* Thread list */
   ul.threads{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px}
   ul.threads li{display:flex;gap:12px;background:var(--card);border:1px solid var(--line);
        border-radius:var(--radius);padding:13px 15px;box-shadow:var(--shadow);transition:.16s}
@@ -651,7 +652,7 @@ if ($m !== '') {
   .badge.pin{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,var(--line));background:color-mix(in srgb,var(--warn) 12%,transparent)}
   .badge.role{color:var(--accent);border-color:color-mix(in srgb,var(--accent) 40%,var(--line));background:var(--accent-soft)}
 
-  /* 主题页 */
+  /* Thread page */
   .crumbs{font-size:12.5px;color:var(--dim);margin:2px 0 10px;display:flex;gap:7px;align-items:center;flex-wrap:wrap}
   .thread-title{font-size:20px;font-weight:750;line-height:1.4;margin:0 0 8px;letter-spacing:-.2px}
   .post{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:14px 16px;margin-bottom:12px;box-shadow:var(--shadow)}
@@ -696,7 +697,7 @@ if ($m !== '') {
   .fmt-help{display:flex;gap:10px;flex-wrap:wrap;color:var(--dim);font-size:11.5px;margin-top:7px}
   .fmt-help code{background:var(--code);border:1px solid var(--line);border-radius:5px;padding:0 4px}
 
-  /* 个人主页 / 设置 */
+  /* Profile / settings */
   .profile{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:18px;
        box-shadow:var(--shadow);display:flex;gap:15px;align-items:center;flex-wrap:wrap;margin-bottom:14px}
   .profile .who{min-width:180px;flex:1}
@@ -747,18 +748,18 @@ if ($m !== '') {
 <?php if (!$gateOk): ?>
   <div class="deny">
     <div class="mark">🔒</div>
-    <h1>无法进入讨论区</h1>
+    <h1>Unable to access the forum</h1>
     <p>
       <?php
         echo match ($reason) {
-            'expired'   => '票据已过期，请在 App 的「关于 → 讨论区」重新输入口令。',
-            'db'        => '服务端数据库暂时不可用，请稍后再试。',
-            'no_secret' => '服务端尚未完成配置（forum_secret.php）。',
-            default     => '票据无效或缺失，请从 App 的「关于 → 讨论区」进入。',
+            'expired'   => 'Your ticket has expired. Enter the passphrase again under About → Forum in the App.',
+            'db'        => 'The server database is temporarily unavailable. Try again later.',
+            'no_secret' => 'The server is not fully configured (forum_secret.php).',
+            default     => 'Your ticket is invalid or missing. Open the forum from About → Forum in the App.',
         };
       ?>
     </p>
-    <p>讨论区仅对持有口令的用户开放；口令在服务端校验，客户端不留任何秘密。</p>
+    <p>The forum is available only to users with the passphrase. It is validated on the server; the client stores no secret.</p>
   </div>
 </body></html>
 <?php exit; endif; ?>
@@ -771,7 +772,7 @@ if ($m !== '') {
 <div class="top"><div class="wrap row-between">
   <a class="brand" href="forum.php?v=list<?= fh($ticketQs) ?>">
     <span class="mark">R24</span>
-    <span>讨论区<span class="sub"> · RootMyS24</span></span>
+    <span>Forum<span class="sub"> · RootMyS24</span></span>
   </a>
   <span class="sp"></span>
   <?php if ($meChip): ?>
@@ -780,8 +781,8 @@ if ($m !== '') {
       <?= fh($meChip['label']) ?>
     </a>
   <?php else: ?>
-    <a class="chip" href="forum.php?v=login<?= fh($ticketQs) ?>">登录</a>
-    <a class="chip" href="forum.php?v=register<?= fh($ticketQs) ?>">注册</a>
+    <a class="chip" href="forum.php?v=login<?= fh($ticketQs) ?>">Sign in</a>
+    <a class="chip" href="forum.php?v=register<?= fh($ticketQs) ?>">Register</a>
   <?php endif; ?>
 </div></div>
 
@@ -789,34 +790,34 @@ if ($m !== '') {
 <?php if ($flash !== ''): ?><div class="flash ok">✅ <span><?= fh($flash) ?></span></div><?php endif; ?>
 <?php if ($flashErr !== ''): ?><div class="flash err">⚠️ <span><?= fh($flashErr) ?></span></div><?php endif; ?>
 <?php if ($installBanned !== null || $userBanned): ?>
-  <div class="flash err">🚫 <span>当前<?= $userBanned ? '账号' : '设备标识' ?>已被限制发言<?= ($installBanned ?? '') !== '' ? '：' . fh((string)$installBanned) : '' ?>。浏览不受影响。</span></div>
+  <div class="flash err">🚫 <span>This <?= $userBanned ? 'account' : 'device ID' ?> is restricted from posting<?= ($installBanned ?? '') !== '' ? ': ' . fh((string)$installBanned) : '' ?>. Browsing is unaffected.</span></div>
 <?php endif; ?>
 
 <?php if ($thread): ?>
-  <?php /* ────────── 主题详情 ────────── */ ?>
+  <?php /* ────────── Thread details ────────── */ ?>
   <div class="crumbs">
-    <a href="forum.php?v=list<?= fh($ticketQs) ?>">← 主题列表</a>
+    <a href="forum.php?v=list<?= fh($ticketQs) ?>">← Thread list</a>
     <span>·</span>
     <a href="forum.php?v=list&amp;cat=<?= fh((string)$thread['topic']) ?><?= fh($ticketQs) ?>"><?= fh(forum_topic_label((string)$thread['topic'])) ?></a>
   </div>
   <div class="t-top">
     <span class="badge topic" style="--h:<?= (int)forum_topic_hue((string)$thread['topic']) ?>"><?= fh(forum_topic_label((string)$thread['topic'])) ?></span>
-    <?php if ((int)$thread['pinned'] === 1): ?><span class="badge pin">置顶</span><?php endif; ?>
-    <?php if ((int)$thread['locked'] === 1): ?><span class="badge">已锁定</span><?php endif; ?>
+    <?php if ((int)$thread['pinned'] === 1): ?><span class="badge pin">Pinned</span><?php endif; ?>
+    <?php if ((int)$thread['locked'] === 1): ?><span class="badge">Locked</span><?php endif; ?>
   </div>
   <h1 class="thread-title"><?= fh((string)$thread['title']) ?></h1>
   <div class="t-meta" style="margin-bottom:14px">
-    <span><?= (int)$thread['posts'] ?> 楼</span>
-    <span><?= (int)$thread['views'] ?> 浏览</span>
-    <span>最后活动 <?= fh(forum_ago((string)$thread['updated_at'])) ?></span>
+    <span><?= (int)$thread['posts'] ?> posts</span>
+    <span><?= (int)$thread['views'] ?> views</span>
+    <span>Last activity <?= fh(forum_ago((string)$thread['updated_at'])) ?></span>
     <?php if ($user && (int)($thread['user_id'] ?? 0) === (int)$user['id']): ?>
       <span class="sp"></span>
-      <form method="post" class="inline" data-confirm="删除该主题？此操作不可撤销。">
+      <form method="post" class="inline" data-confirm="Delete this thread? This cannot be undone.">
         <input type="hidden" name="action" value="del_own_thread">
         <input type="hidden" name="thread_id" value="<?= (int)$thread['id'] ?>">
         <input type="hidden" name="csrf" value="<?= fh($csrf) ?>">
         <input type="hidden" name="t" value="<?= fh($ticketRaw) ?>">
-        <button class="btn sm danger" type="submit">删除我的主题</button>
+        <button class="btn sm danger" type="submit">Delete my thread</button>
       </form>
     <?php endif; ?>
   </div>
@@ -840,8 +841,8 @@ if ($m !== '') {
               <?= fh($pname) ?>
             <?php endif; ?>
           </span>
-          <?php if ($floor === 1): ?><span class="badge role">楼主</span><?php endif; ?>
-          <br><span class="p-time"><?= $floor ?> 楼 · <?= fh(forum_ago((string)$p['created_at'])) ?></span>
+          <?php if ($floor === 1): ?><span class="badge role">Author</span><?php endif; ?>
+          <br><span class="p-time">Post <?= $floor ?> · <?= fh(forum_ago((string)$p['created_at'])) ?></span>
         </span>
       </div>
       <div class="p-body"><?= forum_render_body((string)$p['body']) ?></div>
@@ -859,94 +860,94 @@ if ($m !== '') {
           </form>
         <?php else: ?>
           <span class="like" style="cursor:default">♡ <?= (int)$p['likes'] ?></span>
-          <span class="hint">登录后可点赞</span>
+          <span class="hint">Sign in to like</span>
         <?php endif; ?>
         <?php if ($user && (int)($p['user_id'] ?? 0) === (int)$user['id'] && $floor !== 1): ?>
           <span class="sp"></span>
-          <form method="post" data-confirm="删除这条回复？">
+          <form method="post" data-confirm="Delete this reply?">
             <input type="hidden" name="action" value="del_own_post">
             <input type="hidden" name="post_id" value="<?= (int)$p['id'] ?>">
             <input type="hidden" name="csrf" value="<?= fh($csrf) ?>">
             <input type="hidden" name="t" value="<?= fh($ticketRaw) ?>">
-            <button class="btn sm danger" type="submit">删除</button>
+            <button class="btn sm danger" type="submit">Delete</button>
           </form>
         <?php endif; ?>
       </div>
     </article>
   <?php endforeach; ?>
-  <?php if (!$posts): ?><div class="empty"><strong>该主题的发言已被隐藏</strong></div><?php endif; ?>
+  <?php if (!$posts): ?><div class="empty"><strong>Posts in this thread have been hidden</strong></div><?php endif; ?>
 
   <?php if ($postPages > 1): ?>
     <div class="pager">
-      <?php if ($page > 1): ?><a href="forum.php?v=t&amp;id=<?= (int)$thread['id'] ?>&amp;p=<?= $page - 1 ?><?= fh($ticketQs) ?>">← 上一页</a><?php endif; ?>
-      <span>第 <?= $page ?> / <?= $postPages ?> 页</span>
-      <?php if ($page < $postPages): ?><a href="forum.php?v=t&amp;id=<?= (int)$thread['id'] ?>&amp;p=<?= $page + 1 ?><?= fh($ticketQs) ?>">下一页 →</a><?php endif; ?>
+      <?php if ($page > 1): ?><a href="forum.php?v=t&amp;id=<?= (int)$thread['id'] ?>&amp;p=<?= $page - 1 ?><?= fh($ticketQs) ?>">← Previous</a><?php endif; ?>
+      <span>Page <?= $page ?> / <?= $postPages ?></span>
+      <?php if ($page < $postPages): ?><a href="forum.php?v=t&amp;id=<?= (int)$thread['id'] ?>&amp;p=<?= $page + 1 ?><?= fh($ticketQs) ?>">Next →</a><?php endif; ?>
     </div>
   <?php endif; ?>
   <a id="bottom"></a>
 
   <?php if ((int)$thread['locked'] === 1): ?>
-    <div class="empty"><strong>该主题已锁定</strong>不再接受新回复。</div>
+    <div class="empty"><strong>This thread is locked.</strong> New replies are no longer accepted.</div>
   <?php elseif (!$canPost): ?>
-    <div class="empty"><strong>当前身份被限制发言</strong>无法回复该主题。</div>
+    <div class="empty"><strong>This identity is restricted from posting.</strong> You cannot reply to this thread.</div>
   <?php else: ?>
     <form class="compose hi" method="post" action="forum.php" data-composer="t<?= (int)$thread['id'] ?>">
       <input type="hidden" name="action" value="reply">
       <input type="hidden" name="thread_id" value="<?= (int)$thread['id'] ?>">
       <input type="hidden" name="csrf" value="<?= fh($csrf) ?>">
       <input type="hidden" name="t" value="<?= fh($ticketRaw) ?>">
-      <label class="f">回复<?= $user ? '（以 ' . fh((string)$user['username']) . ' 的身份）' : '（匿名）' ?></label>
-      <textarea name="body" required minlength="2" maxlength="8000" placeholder="支持 Markdown 子集：```代码块```、`行内代码`、**粗体**、> 引用"></textarea>
+      <label class="f">Reply<?= $user ? ' (as ' . fh((string)$user['username']) . ')' : ' (anonymous)' ?></label>
+      <textarea name="body" required minlength="2" maxlength="8000" placeholder="Markdown supported: ```code blocks```, `inline code`, **bold**, > quotes"></textarea>
       <div class="actions">
-        <button class="btn" type="submit">发布回复</button>
-        <span class="hint">Enter 换行 · 纯文本安全渲染</span>
+        <button class="btn" type="submit">Post reply</button>
+        <span class="hint">Enter for a new line · plain text is rendered safely</span>
       </div>
-      <div class="fmt-help"><span><code>```</code> 代码块</span><span><code>`x`</code> 行内代码</span><span><code>**粗体**</code></span><span><code>&gt; 引用</code></span></div>
+      <div class="fmt-help"><span><code>```</code> code block</span><span><code>`x`</code> inline code</span><span><code>**bold**</code></span><span><code>&gt; quote</code></span></div>
     </form>
   <?php endif; ?>
 
 <?php elseif ($view === 'login' || $view === 'register'): ?>
-  <?php /* ────────── 登录 / 注册 ────────── */ ?>
+  <?php /* ────────── Sign in / registration ────────── */ ?>
   <div class="card-sec" style="max-width:520px;margin:0 auto">
     <div class="tabs">
-      <a class="<?= $view === 'login' ? 'on' : '' ?>" href="forum.php?v=login<?= fh($ticketQs) ?>">登录</a>
-      <a class="<?= $view === 'register' ? 'on' : '' ?>" href="forum.php?v=register<?= fh($ticketQs) ?>">注册</a>
+      <a class="<?= $view === 'login' ? 'on' : '' ?>" href="forum.php?v=login<?= fh($ticketQs) ?>">Sign in</a>
+      <a class="<?= $view === 'register' ? 'on' : '' ?>" href="forum.php?v=register<?= fh($ticketQs) ?>">Register</a>
     </div>
     <?php if ($user): ?>
-      <p class="hint">你已经以 <b><?= fh((string)$user['username']) ?></b> 的身份登录。<a href="forum.php?v=me<?= fh($ticketQs) ?>">进入我的主页</a></p>
+      <p class="hint">You are signed in as <b><?= fh((string)$user['username']) ?></b>. <a href="forum.php?v=me<?= fh($ticketQs) ?>">Go to my profile</a></p>
     <?php elseif ($view === 'login'): ?>
-      <h3>登录</h3>
+      <h3>Sign in</h3>
       <form method="post" action="forum.php">
         <input type="hidden" name="action" value="login">
         <input type="hidden" name="t" value="<?= fh($ticketRaw) ?>">
         <div class="grid">
-          <div><label class="f" for="lu">用户名</label><input type="text" id="lu" name="username" required maxlength="16" autocomplete="username"></div>
-          <div><label class="f" for="lp">密码</label><input type="password" id="lp" name="password" required autocomplete="current-password"></div>
+          <div><label class="f" for="lu">Username</label><input type="text" id="lu" name="username" required maxlength="16" autocomplete="username"></div>
+          <div><label class="f" for="lp">Password</label><input type="password" id="lp" name="password" required autocomplete="current-password"></div>
         </div>
-        <div class="actions"><button class="btn" type="submit">登录</button>
-        <span class="hint">还没有账号？<a href="forum.php?v=register<?= fh($ticketQs) ?>">注册一个</a></span></div>
+        <div class="actions"><button class="btn" type="submit">Sign in</button>
+        <span class="hint">No account yet? <a href="forum.php?v=register<?= fh($ticketQs) ?>">Create one</a></span></div>
       </form>
     <?php else: ?>
-      <h3>注册</h3>
-      <p class="hint" style="margin:0 0 12px">用户名 2–16 字（中文、字母、数字、下划线、连字符），密码 6 位以上。讨论区仅对持口令用户开放，注册同样需要口令。</p>
+      <h3>Register</h3>
+      <p class="hint" style="margin:0 0 12px">Username: 2–16 characters (Han characters, letters, digits, underscores, or hyphens); password: at least 6 characters. The forum is only available to passphrase holders, and registration also requires the passphrase.</p>
       <form method="post" action="forum.php">
         <input type="hidden" name="action" value="register">
         <input type="hidden" name="t" value="<?= fh($ticketRaw) ?>">
         <div class="grid">
-          <div><label class="f" for="ru">用户名</label><input type="text" id="ru" name="username" required maxlength="16" autocomplete="username"></div>
+          <div><label class="f" for="ru">Username</label><input type="text" id="ru" name="username" required maxlength="16" autocomplete="username"></div>
           <div class="grid two">
-            <div><label class="f" for="rp">密码</label><input type="password" id="rp" name="password" required autocomplete="new-password"></div>
-            <div><label class="f" for="rp2">确认密码</label><input type="password" id="rp2" name="password2" required autocomplete="new-password"></div>
+            <div><label class="f" for="rp">Password</label><input type="password" id="rp" name="password" required autocomplete="new-password"></div>
+            <div><label class="f" for="rp2">Confirm password</label><input type="password" id="rp2" name="password2" required autocomplete="new-password"></div>
           </div>
         </div>
-        <div class="actions"><button class="btn" type="submit">创建账号</button>
-        <span class="hint">注册即表示遵守社区规范</span></div>
+        <div class="actions"><button class="btn" type="submit">Create account</button>
+        <span class="hint">By registering, you agree to follow the community guidelines.</span></div>
       </form>
     <?php endif; ?>
   </div>
 
 <?php elseif ($profile): ?>
-  <?php /* ────────── 个人主页 / 我的 ────────── */
+  <?php /* ────────── Profile / My account ────────── */
         [$uhue, $uinit] = forum_avatar((string)$profile['username']);
         $isMe = $user && (int)$user['id'] === (int)$profile['id']; ?>
   <div class="profile">
@@ -954,15 +955,15 @@ if ($m !== '') {
     <div class="who">
       <div class="name">
         <?= fh((string)$profile['username']) ?>
-        <?php if ((string)$profile['role'] === 'admin'): ?><span class="badge role">管理员</span><?php endif; ?>
-        <?php if ((int)$profile['banned'] === 1): ?><span class="badge pin">已封禁</span><?php endif; ?>
+        <?php if ((string)$profile['role'] === 'admin'): ?><span class="badge role">Administrator</span><?php endif; ?>
+        <?php if ((int)$profile['banned'] === 1): ?><span class="badge pin">Banned</span><?php endif; ?>
       </div>
-      <div class="bio"><?= (string)$profile['bio'] !== '' ? fh((string)$profile['bio']) : '<span class="hint">这个人很懒，还没写简介</span>' ?></div>
+      <div class="bio"><?= (string)$profile['bio'] !== '' ? fh((string)$profile['bio']) : '<span class="hint">No bio yet.</span>' ?></div>
       <div class="stats">
-        <div><b><?= (int)$profile['threads'] ?></b>主题</div>
-        <div><b><?= (int)$profile['posts'] ?></b>发言</div>
-        <div><b><?= (int)$profile['likes_got'] ?></b>获赞</div>
-        <div><b><?= fh(date('Y-m-d', strtotime((string)$profile['created_at']) ?: time())) ?></b>加入</div>
+        <div><b><?= (int)$profile['threads'] ?></b> threads</div>
+        <div><b><?= (int)$profile['posts'] ?></b> posts</div>
+        <div><b><?= (int)$profile['likes_got'] ?></b> likes received</div>
+        <div><b><?= fh(date('Y-m-d', strtotime((string)$profile['created_at']) ?: time())) ?></b> joined</div>
       </div>
     </div>
     <?php if ($isMe): ?>
@@ -970,57 +971,57 @@ if ($m !== '') {
         <input type="hidden" name="action" value="logout">
         <input type="hidden" name="csrf" value="<?= fh($csrf) ?>">
         <input type="hidden" name="t" value="<?= fh($ticketRaw) ?>">
-        <button class="btn ghost sm" type="submit">退出登录</button>
+        <button class="btn ghost sm" type="submit">Sign out</button>
       </form>
     <?php endif; ?>
   </div>
 
   <?php if ($isMe): ?>
     <div class="card-sec">
-      <h3>资料设置</h3>
+      <h3>Profile settings</h3>
       <form method="post" action="forum.php">
         <input type="hidden" name="action" value="save_profile">
         <input type="hidden" name="csrf" value="<?= fh($csrf) ?>">
         <input type="hidden" name="t" value="<?= fh($ticketRaw) ?>">
-        <label class="f" for="bio">个人简介（最多 140 字）</label>
-        <input type="text" id="bio" name="bio" maxlength="140" value="<?= fh((string)$profile['bio']) ?>" placeholder="比如：S9280 国行 DZH3，正在折腾内核适配">
-        <div class="actions"><button class="btn sm" type="submit">保存简介</button></div>
+        <label class="f" for="bio">Bio (up to 140 characters)</label>
+        <input type="text" id="bio" name="bio" maxlength="140" value="<?= fh((string)$profile['bio']) ?>" placeholder="For example: S9280 DZH3, working on kernel adaptation">
+        <div class="actions"><button class="btn sm" type="submit">Save bio</button></div>
       </form>
     </div>
     <div class="card-sec">
-      <h3>修改密码</h3>
+      <h3>Change password</h3>
       <form method="post" action="forum.php">
         <input type="hidden" name="action" value="save_password">
         <input type="hidden" name="csrf" value="<?= fh($csrf) ?>">
         <input type="hidden" name="t" value="<?= fh($ticketRaw) ?>">
         <div class="grid two">
-          <div><label class="f" for="op">当前密码</label><input type="password" id="op" name="old_password" required autocomplete="current-password"></div>
-          <div><label class="f" for="np">新密码</label><input type="password" id="np" name="new_password" required autocomplete="new-password"></div>
+          <div><label class="f" for="op">Current password</label><input type="password" id="op" name="old_password" required autocomplete="current-password"></div>
+          <div><label class="f" for="np">New password</label><input type="password" id="np" name="new_password" required autocomplete="new-password"></div>
         </div>
-        <div class="actions"><button class="btn sm" type="submit">更新密码</button>
-        <span class="hint">更新后其它设备上的登录态会立即失效</span></div>
+        <div class="actions"><button class="btn sm" type="submit">Update password</button>
+        <span class="hint">Sessions on other devices will be invalidated immediately.</span></div>
       </form>
     </div>
   <?php endif; ?>
 
   <div class="card-sec">
-    <h3>最近主题</h3>
+    <h3>Recent threads</h3>
     <?php if ($profileThreads): ?>
       <ul class="mini">
         <?php foreach ($profileThreads as $t): ?>
           <li>
             <a href="forum.php?v=t&amp;id=<?= (int)$t['id'] ?><?= fh($ticketQs) ?>"><?= fh((string)$t['title']) ?></a>
-            <div class="meta"><?= fh(forum_topic_label((string)$t['topic'])) ?> · <?= (int)$t['replies'] ?> 楼 · <?= fh(forum_ago((string)$t['updated_at'])) ?></div>
+            <div class="meta"><?= fh(forum_topic_label((string)$t['topic'])) ?> · <?= (int)$t['replies'] ?> replies · <?= fh(forum_ago((string)$t['updated_at'])) ?></div>
           </li>
         <?php endforeach; ?>
       </ul>
     <?php else: ?>
-      <p class="hint">还没有发过主题。</p>
+      <p class="hint">No threads yet.</p>
     <?php endif; ?>
   </div>
 
   <div class="card-sec">
-    <h3>最近回复</h3>
+    <h3>Recent replies</h3>
     <?php if ($profilePosts): ?>
       <ul class="mini">
         <?php foreach ($profilePosts as $p): ?>
@@ -1032,30 +1033,30 @@ if ($m !== '') {
         <?php endforeach; ?>
       </ul>
     <?php else: ?>
-      <p class="hint">还没有回复过。</p>
+      <p class="hint">No replies yet.</p>
     <?php endif; ?>
   </div>
 
 <?php else: ?>
-  <?php /* ────────── 主题列表 ────────── */ ?>
+  <?php /* ────────── Thread list ────────── */ ?>
   <div class="hero">
-    <h1>RootMyS24 讨论区</h1>
-    <p>免解锁 root 的适配、排错与经验分享。发帖前建议写明：机型 / 固件 / 现象 / 已尝试的做法。</p>
+    <h1>RootMyS24 Forum</h1>
+    <p>Share adaptation, troubleshooting, and tips for bootloader-unlock-free root. Before posting, include your model / firmware / symptoms / attempted solutions.</p>
     <div class="kpis">
-      <div class="kpi"><b><?= (int)$counts['threads'] ?></b>主题</div>
-      <div class="kpi"><b><?= (int)$counts['posts'] ?></b>发言</div>
-      <div class="kpi"><b><?= (int)$counts['users'] ?></b>用户</div>
+      <div class="kpi"><b><?= (int)$counts['threads'] ?></b> threads</div>
+      <div class="kpi"><b><?= (int)$counts['posts'] ?></b> posts</div>
+      <div class="kpi"><b><?= (int)$counts['users'] ?></b> users</div>
       <?php if ($user): ?>
-        <div class="kpi"><b><?= fh((string)$user['username']) ?></b>已登录</div>
+        <div class="kpi"><b><?= fh((string)$user['username']) ?></b> signed in</div>
       <?php else: ?>
-        <div class="kpi"><b><a href="forum.php?v=register<?= fh($ticketQs) ?>">注册</a></b>获得署名与点赞</div>
+        <div class="kpi"><b><a href="forum.php?v=register<?= fh($ticketQs) ?>">Register</a></b> to post under your name and like posts</div>
       <?php endif; ?>
     </div>
   </div>
 
   <div class="toolbar">
     <div class="tools">
-      <a class="<?= $cat === '' ? 'on' : '' ?>" href="forum.php?v=list&amp;sort=<?= fh($sort) ?><?= fh($ticketQs) ?>">全部<span class="n"><?= array_sum($catCounts) ?></span></a>
+      <a class="<?= $cat === '' ? 'on' : '' ?>" href="forum.php?v=list&amp;sort=<?= fh($sort) ?><?= fh($ticketQs) ?>">All<span class="n"><?= array_sum($catCounts) ?></span></a>
       <?php foreach ($topics as $k => $label): if (($catCounts[$k] ?? 0) === 0 && $cat !== $k) { continue; } ?>
         <a class="<?= $cat === $k ? 'on' : '' ?>" href="forum.php?v=list&amp;cat=<?= fh($k) ?>&amp;sort=<?= fh($sort) ?><?= fh($ticketQs) ?>"><?= fh($label) ?><span class="n"><?= (int)($catCounts[$k] ?? 0) ?></span></a>
       <?php endforeach; ?>
@@ -1066,31 +1067,31 @@ if ($m !== '') {
       <input type="hidden" name="v" value="list">
       <?php if ($ticketRaw !== ''): ?><input type="hidden" name="t" value="<?= fh($ticketRaw) ?>"><?php endif; ?>
       <?php if ($cat !== ''): ?><input type="hidden" name="cat" value="<?= fh($cat) ?>"><?php endif; ?>
-      <input type="search" name="q" value="<?= fh($q) ?>" placeholder="搜索标题或正文…" aria-label="搜索">
-      <button class="btn ghost sm" type="submit">搜索</button>
+      <input type="search" name="q" value="<?= fh($q) ?>" placeholder="Search titles or posts…" aria-label="Search">
+      <button class="btn ghost sm" type="submit">Search</button>
     </form>
-    <select data-nav aria-label="排序">
-      <?php foreach (['active' => '最新回复', 'new' => '最新发布', 'hot' => '最热'] as $k => $label):
+    <select data-nav aria-label="Sort">
+      <?php foreach (['active' => 'Latest replies', 'new' => 'Newest', 'hot' => 'Most popular'] as $k => $label):
         $url = 'forum.php?v=list&sort=' . $k . ($cat !== '' ? '&cat=' . rawurlencode($cat) : '') . ($q !== '' ? '&q=' . rawurlencode($q) : '') . $ticketQs; ?>
         <option value="<?= fh($url) ?>" <?= $sort === $k ? 'selected' : '' ?>><?= fh($label) ?></option>
       <?php endforeach; ?>
     </select>
   </div>
   <?php if ($q !== ''): ?>
-    <p class="hint" style="margin:-4px 0 12px">「<?= fh($q) ?>」的搜索结果：<?= (int)$totalRows ?> 条 · <a href="forum.php?v=list<?= fh($ticketQs) ?>">清除</a></p>
+    <p class="hint" style="margin:-4px 0 12px">Search results for "<?= fh($q) ?>": <?= (int)$totalRows ?> · <a href="forum.php?v=list<?= fh($ticketQs) ?>">Clear</a></p>
   <?php endif; ?>
 
   <?php if ($canPost): ?>
     <details class="new" id="new"<?= $counts['threads'] === 0 ? ' open' : '' ?>>
-      <summary>✏️ 发新主题</summary>
+      <summary>✏️ New thread</summary>
       <form class="compose" method="post" action="forum.php" data-composer="new">
         <input type="hidden" name="action" value="new_thread">
         <input type="hidden" name="csrf" value="<?= fh($csrf) ?>">
         <input type="hidden" name="t" value="<?= fh($ticketRaw) ?>">
         <div class="grid two">
-          <div><label class="f" for="title">标题</label>
-            <input type="text" id="title" name="title" required minlength="4" maxlength="80" placeholder="一句话说清问题或分享"></div>
-          <div><label class="f" for="topic">分类</label>
+          <div><label class="f" for="title">Title</label>
+            <input type="text" id="title" name="title" required minlength="4" maxlength="80" placeholder="Summarize your question or tip in one sentence"></div>
+          <div><label class="f" for="topic">Category</label>
             <select id="topic" name="topic">
               <?php foreach ($topics as $k => $label): ?>
                 <option value="<?= fh($k) ?>"<?= $k === 'discuss' ? ' selected' : '' ?>><?= fh($label) ?></option>
@@ -1098,12 +1099,12 @@ if ($m !== '') {
             </select></div>
         </div>
         <div style="margin-top:10px">
-          <label class="f" for="body">正文<?= $user ? '（以 ' . fh((string)$user['username']) . ' 的身份发布）' : '（匿名发布）' ?></label>
+          <label class="f" for="body">Post<?= $user ? ' (posting as ' . fh((string)$user['username']) . ')' : ' (anonymous)' ?></label>
           <textarea id="body" name="body" required minlength="4" maxlength="8000"
-            placeholder="机型 / 固件版本 / 现象 / 已尝试的做法 —— 写清楚更容易被解答&#10;&#10;支持 ```代码块```、`行内代码`、**粗体**、> 引用"></textarea>
+            placeholder="Model / firmware version / symptoms / attempted solutions — provide details to get better answers&#10;&#10;Supports ```code blocks```, `inline code`, **bold**, > quotes"></textarea>
         </div>
-        <div class="actions"><button class="btn" type="submit">发布主题</button>
-          <?php if (!$user): ?><span class="hint"><a href="forum.php?v=login<?= fh($ticketQs) ?>">登录</a>后署名并可用点赞</span><?php endif; ?>
+        <div class="actions"><button class="btn" type="submit">Post thread</button>
+          <?php if (!$user): ?><span class="hint"><a href="forum.php?v=login<?= fh($ticketQs) ?>">Sign in</a> to post under your name and like posts</span><?php endif; ?>
         </div>
       </form>
     </details>
@@ -1111,8 +1112,8 @@ if ($m !== '') {
 
   <?php if (!$threads): ?>
     <div class="empty">
-      <strong><?= ($q !== '' || $cat !== '') ? '没有匹配的主题' : '还没有人发帖' ?></strong>
-      <?= ($q !== '' || $cat !== '') ? '换个关键词或分类试试。' : '讨论区刚开张，欢迎提第一个问题或分享你的适配经验。' ?>
+      <strong><?= ($q !== '' || $cat !== '') ? 'No matching threads' : 'No posts yet' ?></strong>
+      <?= ($q !== '' || $cat !== '') ? 'Try another keyword or category.' : 'The forum is new; be the first to ask a question or share your adaptation experience.' ?>
     </div>
   <?php else: ?>
     <ul class="threads">
@@ -1128,8 +1129,8 @@ if ($m !== '') {
           <div class="t-main">
             <div class="t-top">
               <span class="badge topic" style="--h:<?= (int)forum_topic_hue((string)$t['topic']) ?>"><?= fh(forum_topic_label((string)$t['topic'])) ?></span>
-              <?php if ((int)$t['pinned'] === 1): ?><span class="badge pin">置顶</span><?php endif; ?>
-              <?php if ((int)$t['locked'] === 1): ?><span class="badge">已锁定</span><?php endif; ?>
+              <?php if ((int)$t['pinned'] === 1): ?><span class="badge pin">Pinned</span><?php endif; ?>
+              <?php if ((int)$t['locked'] === 1): ?><span class="badge">Locked</span><?php endif; ?>
             </div>
             <a class="t-title" href="forum.php?v=t&amp;id=<?= (int)$t['id'] ?><?= fh($ticketQs) ?>"><?= fh((string)$t['title']) ?></a>
             <div class="t-meta">
@@ -1139,8 +1140,8 @@ if ($m !== '') {
             </div>
           </div>
           <div class="t-stats">
-            <span class="num"><?= (int)$t['replies'] ?></span><span class="lbl">回复</span>
-            <span class="num"><?= (int)$t['views'] ?></span><span class="lbl">浏览</span>
+            <span class="num"><?= (int)$t['replies'] ?></span><span class="lbl">replies</span>
+            <span class="num"><?= (int)$t['views'] ?></span><span class="lbl">views</span>
           </div>
         </li>
       <?php endforeach; ?>
@@ -1153,9 +1154,9 @@ if ($m !== '') {
               . ($q !== '' ? '&q=' . rawurlencode($q) : '')
               . ($sort !== 'active' ? '&sort=' . $sort : '') . $ticketQs;
         ?>
-        <?php if ($page > 1): ?><a href="<?= fh($mk($page - 1)) ?>">← 上一页</a><?php endif; ?>
-        <span>第 <?= $page ?> / <?= $pages ?> 页 · 共 <?= (int)$totalRows ?> 个主题</span>
-        <?php if ($page < $pages): ?><a href="<?= fh($mk($page + 1)) ?>">下一页 →</a><?php endif; ?>
+        <?php if ($page > 1): ?><a href="<?= fh($mk($page - 1)) ?>">← Previous</a><?php endif; ?>
+        <span>Page <?= $page ?> / <?= $pages ?> · <?= (int)$totalRows ?> threads</span>
+        <?php if ($page < $pages): ?><a href="<?= fh($mk($page + 1)) ?>">Next →</a><?php endif; ?>
       </div>
     <?php endif; ?>
   <?php endif; ?>
@@ -1163,26 +1164,26 @@ if ($m !== '') {
 
   <footer>
     <p style="margin:0">
-      RootMyS24 讨论区 · 身份以账号为准，未登录则以匿名代号标记（不可反查）。<br>
-      请勿发布隐私、账号、支付或他人设备信息；违规内容会被隐藏，账号可能被封禁。
+      RootMyS24 Forum · Signed-in posts use account names; signed-out posts use anonymous IDs (not traceable to a user).<br>
+      Do not post private information, account or payment details, or information about other people's devices. Violations may be hidden and accounts may be banned.
     </p>
   </footer>
 </main>
 
-<button class="toplink" id="toTop" type="button" aria-label="回到顶部">↑</button>
+<button class="toplink" id="toTop" type="button" aria-label="Back to top">↑</button>
 <script nonce="<?= fh($nonce) ?>">
 (function () {
-  // 输入框随内容长高
+  // Grow textareas with their content.
   document.querySelectorAll('textarea').forEach(function (ta) {
     var fit = function () { ta.style.height = 'auto'; ta.style.height = Math.min(ta.scrollHeight + 4, 520) + 'px'; };
     ta.addEventListener('input', fit); fit();
   });
-  // 代码块复制
+  // Copy code blocks.
   document.querySelectorAll('button[data-copy]').forEach(function (b) {
     b.addEventListener('click', function () {
       var pre = b.closest('.codeblock').querySelector('pre');
       var txt = pre ? pre.innerText : '';
-      var done = function () { b.textContent = '已复制'; setTimeout(function () { b.textContent = '复制'; }, 1400); };
+      var done = function () { b.textContent = 'Copied'; setTimeout(function () { b.textContent = 'Copy'; }, 1400); };
       if (navigator.clipboard) { navigator.clipboard.writeText(txt).then(done, done); }
       else {
         var r = document.createRange(); r.selectNodeContents(pre);
@@ -1192,7 +1193,7 @@ if ($m !== '') {
       }
     });
   });
-  // 草稿：按 composer 维度存本地，误刷新不丢内容
+  // Save drafts per composer locally so accidental refreshes do not lose content.
   document.querySelectorAll('form[data-composer]').forEach(function (f) {
     var key = 'rms24.draft.' + f.dataset.composer;
     var ta = f.querySelector('textarea'); if (!ta) return;
@@ -1202,17 +1203,17 @@ if ($m !== '') {
     });
     f.addEventListener('submit', function () { try { localStorage.removeItem(key); } catch (e) {} });
   });
-  // 下拉即跳转（避免内联事件被 CSP 拦下）
+  // Navigate when the selection changes (avoids inline event handlers blocked by CSP).
   document.querySelectorAll('[data-nav]').forEach(function (el) {
     el.addEventListener('change', function () { if (el.value) location.href = el.value; });
   });
-  // 危险操作二次确认
+  // Confirm destructive actions.
   document.querySelectorAll('form[data-confirm]').forEach(function (f) {
     f.addEventListener('submit', function (e) {
       if (!confirm(f.dataset.confirm)) e.preventDefault();
     });
   });
-  // 回到顶部
+  // Back to top.
   var btn = document.getElementById('toTop');
   if (btn) {
     addEventListener('scroll', function () { btn.classList.toggle('show', scrollY > 600); }, { passive: true });

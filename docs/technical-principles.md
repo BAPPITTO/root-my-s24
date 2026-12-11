@@ -1,66 +1,66 @@
-# RootMyS24 技术原理
+# RootMyS24 Technical Principles
 
-> 面向用户与开发者的技术背书：这个 App 为什么能免解锁 root、每一步在做什么、有什么风险。
-> 完整研究笔记（漏洞成因、利用链源码对照、防护绕过细节）见研究仓库
+> Technical background for users and developers: why this app can obtain root without unlocking the bootloader, what each step does, and what the risks are.
+> See the research repository for complete research notes (vulnerability cause, exploit-chain source comparison, and protection-bypass details):
 > [VULNERABILITY_ANALYSIS.md](https://github.com/NanoTurtle1145/samsung-root-research/blob/main/VULNERABILITY_ANALYSIS.md)。
 
-## 一句话原理
+## The Principle in One Sentence
 
-利用内核漏洞 **CVE-2026-43499**（rtmutex 的内核栈 use-after-free）获得任意物理内存读写，依次完成 KASLR 绕过、SELinux 降级、以 root 执行辅助程序，最后加载 KernelSU 驱动实现临时 root。全程不碰 bootloader，不烧 KNOX e-fuse。
+Exploit the kernel vulnerability **CVE-2026-43499** (a kernel-stack use-after-free in rtmutex) to obtain arbitrary physical memory read/write, then bypass KASLR, downgrade SELinux, execute a helper as root, and finally load the KernelSU driver for temporary root. The bootloader is never touched, and the KNOX e-fuse is not blown.
 
-## 漏洞是什么
+## What Is the Vulnerability?
 
-`kernel/locking/rtmutex.c` 的 `remove_waiter()` 有一条错误清理路径：本应清掉真正等待者的 `pi_blocked_on` 反向指针，却误清了当前执行者。结果等待者的 `task_struct` 上残留一个指向**已释放内核栈**的悬垂指针——内核栈 UAF。
+`remove_waiter()` in `kernel/locking/rtmutex.c` has an incorrect cleanup path: instead of clearing the `pi_blocked_on` back-pointer of the actual waiter, it mistakenly clears that of the current task. As a result, the waiter's `task_struct` retains a dangling pointer to a **freed kernel stack**—a kernel-stack UAF.
 
-触发方式：三个线程用 `FUTEX_CMP_REQUEUE_PI` 构造一条优先级继承链的死锁回滚，迫使内核走入错误路径。
+Trigger: three threads use `FUTEX_CMP_REQUEUE_PI` to construct a deadlock rollback in a priority-inheritance chain, forcing the kernel down the incorrect path.
 
-## App 点下「开始 Root」后发生了什么
+## What Happens After Tapping "Start Root" in the App?
 
 ```
-[1] 推送载荷        exploit/root helper/ksud 三件套写入 /data/local/tmp
-[2] 触发漏洞        LD_PRELOAD 注入 /system/bin/sh，三线程构造 PI 链死锁回滚
-[3] 栈复用          pselect6 复用被释放的内核栈，栈上伪造 rt_mutex_waiter
-[4] KASLR 恢复      tracefs 事件泄露内核地址（或物理指纹扫描兜底）
-[5] CFI 改表        改写 ashmem 的 fops 函数指针 → 获得稳定内核读写原语
-[6] SELinux 降级    物理写清零 selinux_state.enforcing
-[7] root 执行       workqueue 注入 call_usermodehelper → root 运行辅助程序
-[8] KernelSU 加载   ksud late-load 把 KernelSU 驱动加载进内核
+[1] Stage payloads      Write the exploit/helper/ksud trio to /data/local/tmp
+[2] Trigger vulnerability  Inject LD_PRELOAD into /system/bin/sh; three threads construct a PI-chain deadlock rollback
+[3] Reuse stack          pselect6 reuses the freed kernel stack and forges rt_mutex_waiter on the stack
+[4] Recover KASLR        tracefs events leak kernel addresses (or fall back to physical fingerprint scanning)
+[5] CFI table rewrite    Rewrite ashmem's fops function pointer → obtain a stable kernel read/write primitive
+[6] SELinux downgrade    Physically write zero to selinux_state.enforcing
+[7] Execute as root      Inject into workqueue via call_usermodehelper → run helper as root
+[8] Load KernelSU        ksud late-load loads the KernelSU driver into the kernel
 ```
 
-## 为什么不需要解锁 bootloader
+## Why Bootloader Unlocking Is Not Required
 
-解锁 BL 需要烧写设备、改变信任根状态；本项目走的是**运行时漏洞利用**：内核每次开机都一样，漏洞窗口只在开机后一段时间内开放（boot quiet window），过了窗口重新开机即可。因此 bootloader 保持锁定、KNOX e-fuse 保持 0、`verifiedbootstate` 保持 green。
+Unlocking the BL requires flashing the device and changing the root-of-trust state. This project uses **runtime exploitation** instead: the kernel is the same on every boot, and the vulnerability window is open only for a limited time after boot (the boot quiet window). Once the window closes, simply reboot. The bootloader therefore remains locked, the KNOX e-fuse remains 0, and `verifiedbootstate` remains green.
 
-## 为什么 root 是临时的
+## Why Root Is Temporary
 
-漏洞利用不修改任何持久化分区——内核、system、vendor 分区的字节都没变。KernelSU 驱动是运行时注入（late-load），重启后消失。这也是安全研究的目的：每次重启后跑一次 App 重新加载，设备随时可以回到"无 root 原状"。
+The exploit does not modify any persistent partition—the bytes in the kernel, system, and vendor partitions remain unchanged. The KernelSU driver is injected at runtime (late-load) and disappears after reboot. This is also the purpose of the security research: run the app again after each reboot to reload it, and the device can always return to its "unrooted" state.
 
-## 风险提示
+## Risk Notice
 
-- **概率性成功**：漏洞窗口是竞态，可能需要多次尝试（App 默认自动重试 30 轮）
-- **崩溃风险**：内核级竞态可能触发 panic 重启（日志已做实时落盘，重启后自动恢复）
-- **不升系统**：新固件会修复该漏洞，升级后本工具失效
-- 仅供学习研究与自有设备维护，请勿用于非法用途
+- **Probabilistic success**: the vulnerability window is race-based, so multiple attempts may be needed (the app automatically retries 30 times by default).
+- **Crash risk**: a kernel-level race may trigger a panic reboot (logs are written to disk in real time and automatically recovered after reboot).
+- **Do not upgrade the system**: new firmware will fix the vulnerability, rendering this tool ineffective.
+- For learning, research, and maintenance of your own devices only; do not use for illegal purposes.
 
-## 各阶段对应源码
+## Source Code for Each Stage
 
-| 阶段 | 源码（研究仓库 `02_exploit工程/fusion-s24u/src/`） |
+| Stage | Source (`02_exploit-engineering/fusion-s24u/src/` in the research repository) |
 |---|---|
-| 载荷监督与重试 | `preload.c` |
-| 物理读写原语 / cache gate | `pipe.c` |
-| pselect 栈复用 / CFI 改表 | `fops.c` |
-| KASLR slide 恢复 | `slide.c` |
-| SELinux 降级 / workqueue 注入 / root 执行 | `root.c` |
-| root 守护进程 | `su_daemon.c` |
-| 各固件符号偏移 | `targets/<目标>/target.h` |
+| Payload supervision and retry | `preload.c` |
+| Physical read/write primitive / cache gate | `pipe.c` |
+| pselect stack reuse / CFI table rewrite | `fops.c` |
+| KASLR slide recovery | `slide.c` |
+| SELinux downgrade / workqueue injection / root execution | `root.c` |
+| Root daemon | `su_daemon.c` |
+| Firmware-specific symbol offsets | `targets/<target>/target.h` |
 
-## 进一步阅读
+## Further Reading
 
-- 研究仓库：[samsung-root-research](https://github.com/NanoTurtle1145/samsung-root-research)
-  - [VULNERABILITY_ANALYSIS.md](https://github.com/NanoTurtle1145/samsung-root-research/blob/main/VULNERABILITY_ANALYSIS.md)（漏洞原理剖析）
-  - [RUN_LOG_ANALYSIS.md](https://github.com/NanoTurtle1145/samsung-root-research/blob/main/RUN_LOG_ANALYSIS.md)（成功/失败日志判读）
-- 漏洞研究源：[CVE-2026-43499](https://github.com/IonStack/CVE-2026-43499)（IonStack / NebuSec）
+- Research repository: [samsung-root-research](https://github.com/NanoTurtle1145/samsung-root-research)
+  - [VULNERABILITY_ANALYSIS.md](https://github.com/NanoTurtle1145/samsung-root-research/blob/main/VULNERABILITY_ANALYSIS.md) (vulnerability analysis)
+  - [RUN_LOG_ANALYSIS.md](https://github.com/NanoTurtle1145/samsung-root-research/blob/main/RUN_LOG_ANALYSIS.md) (interpreting success/failure logs)
+- Vulnerability research source: [CVE-2026-43499](https://github.com/IonStack/CVE-2026-43499) (IonStack / NebuSec)
 
 ---
 
-> 返回 [文档中心](README.md) · [根 README](../README.md)
+> Back to [Documentation Home](README.md) · [Root README](../README.md)

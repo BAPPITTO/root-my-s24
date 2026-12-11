@@ -13,17 +13,20 @@ import moe.shizuku.manager.adb.PairingContext
 import moe.shizuku.manager.adb.loadAdbLibrary
 
 /**
- * adb pair（配对）客户端 —— 移植自 Shizuku（Apache-2.0）。
+ * adb pair client, ported from Shizuku (Apache-2.0).
  *
- * 流程（与 `adb pair IP:PORT 配对码` 完全一致）：
- * 1. TLS 连接配对端口（37xxx，无线调试设置里「使用配对码配对设备」的端口）
- * 2. 从 TLS 会话导出 keying material，与配对码拼接成 SPAKE2 密码
- * 3. SPAKE2 交换（native libadb.so）→ 派生 AES-128-GCM 会话密钥
- * 4. 加密交换 PeerInfo（我们的 RSA 公钥）→ 设备把公钥加入 authorized_keys
+ * Flow (equivalent to `adb pair IP:PORT pairing-code`):
+ * 1. Connect over TLS to the pairing port (37xxx, shown by "Pair device with pairing code"
+ *    in wireless debugging settings).
+ * 2. Export keying material from the TLS session and combine it with the pairing code to form
+ *    the SPAKE2 password.
+ * 3. Perform the SPAKE2 exchange (native libadb.so) -> derive an AES-128-GCM session key.
+ * 4. Exchange encrypted PeerInfo (our RSA public key) -> device adds the key to authorized_keys.
  *
- * 配对成功后，设备记住公钥：之后 connect（39xxx）无需再点 RSA 指纹框。
+ * After successful pairing, the device remembers the public key: later connections on the
+ * connect port (39xxx) do not require approval in the RSA fingerprint dialog.
  *
- * @param pairCode 无线调试设置里显示的 6 位配对码
+ * @param pairCode 6-digit pairing code shown in wireless debugging settings
  */
 class AdbPairingClient(
     private val host: String,
@@ -32,10 +35,18 @@ class AdbPairingClient(
     private val key: AdbKey,
 ) : Closeable {
 
-    /** 单个候选地址的 TCP 连接超时：3 秒足够回环，且能让 ::1 / host 有机会被尝试。 */
+    init {
+        require(pairCode.length == 6 && pairCode.all { it in '0'..'9' }) {
+            "pairing code must be 6 digits"
+        }
+    }
+
+    /** TCP connect timeout per candidate address: 3 seconds is enough for loopback and allows
+     * ::1 / host to be tried. */
     private val CONNECT_TIMEOUT_MS = 3_000
 
-    /** TLS 握手与 SPAKE2 读写超时：adbd 异常时可能接受连接却不推进握手。 */
+    /** TLS handshake and SPAKE2 I/O timeout: adbd may accept a connection without advancing
+     * the handshake when in an abnormal state. */
     private val IO_TIMEOUT_MS = 10_000
 
     private enum class State {
@@ -50,7 +61,7 @@ class AdbPairingClient(
 
     private val peerInfo: PeerInfo = PeerInfo(PeerInfo.Type.ADB_RSA_PUB_KEY.value, key.adbPublicKey)
 
-    /** 配对是否成功（成功后设备已记住我们的公钥）。 */
+    /** Whether pairing succeeded (after success, the device has remembered our public key). */
     @Volatile
     var paired = false
         private set
@@ -77,24 +88,26 @@ class AdbPairingClient(
 
     private fun setupTlsConnection() {
         if (!loadAdbLibrary()) throw IllegalStateException("libadb.so unavailable")
-        // Samsung 的 adbd 配对服务可能只监听 IPv6 通配 [::]（netstat 显示 [::]:port），
-        // 连接 127.0.0.1（IPv4 回环）会被拒。依次尝试多个回环地址。
+        // Samsung's adbd pairing service may listen only on the IPv6 wildcard [::] (shown as
+        // [::]:port by netstat), rejecting connections to 127.0.0.1 (IPv4 loopback).
+        // Try multiple loopback addresses in sequence.
         val raw = openPairingSocket()
         raw.tcpNoDelay = true
         socket = raw
 
         val sslContext = key.sslContext
         val sslSocket = sslContext.socketFactory.createSocket(raw, host, port, true) as SSLSocket
-        // 握手与后续 SPAKE2 读都必须有超时：Android 上 adbd 配对服务在异常状态下
-        // 可能接受 TCP 连接却不推进 TLS 握手，无超时的话这里会永久阻塞，
-        // 表现为「卡在开始 SPAKE2 配对、没有下文」且没有任何错误日志。
+        // Set timeouts for the handshake and subsequent SPAKE2 reads: on Android, adbd's pairing
+        // service may accept a TCP connection without advancing the TLS handshake when in an
+        // abnormal state. Without a timeout, this blocks forever, appearing to stall at
+        // "Starting SPAKE2 pairing" without further output or error logs.
         sslSocket.soTimeout = IO_TIMEOUT_MS
         sslSocket.startHandshake()
 
         inputStream = DataInputStream(sslSocket.inputStream)
         outputStream = DataOutputStream(sslSocket.outputStream)
 
-        val pairCodeBytes = pairCode.toByteArray()
+        val pairCodeBytes = pairCode.toByteArray(Charsets.US_ASCII)
         val keyMaterial = exportKeyingMaterial(sslSocket)
         val passwordBytes = ByteArray(pairCodeBytes.size + keyMaterial.size)
         pairCodeBytes.copyInto(passwordBytes)
@@ -105,7 +118,7 @@ class AdbPairingClient(
         pairingContext = ctx
     }
 
-    /** 依次尝试 127.0.0.1 / ::1 / mDNS host，第一个能连上的回环地址。 */
+    /** Try 127.0.0.1 / ::1 / mDNS host in sequence and use the first reachable address. */
     private fun openPairingSocket(): Socket {
         val candidates = linkedSetOf<String>()
         candidates += "127.0.0.1"
@@ -114,9 +127,9 @@ class AdbPairingClient(
         var lastError: Throwable? = null
         for (candidate in candidates) {
             try {
-                // 必须带 connect 超时：Socket(host, port) 的默认超时是 0（无限），
-                // 第一个候选地址不可达时会一直卡到内核 SYN 重试耗尽（约 2 分钟），
-                // 后面的 ::1 / host 根本没机会被尝试。
+                // A connect timeout is required: Socket(host, port) defaults to 0 (infinite).
+                // If the first candidate is unreachable, it hangs until the kernel exhausts
+                // SYN retries (about 2 minutes), and ::1 / host are never tried.
                 val sock = Socket()
                 sock.connect(InetSocketAddress(candidate, port), CONNECT_TIMEOUT_MS)
                 return sock
@@ -129,9 +142,9 @@ class AdbPairingClient(
     }
 
     /**
-     * 从 TLS 会话导出 RFC 5705 keying material。
-     * Conscrypt 是 Android 系统内置库，但 exportKeyingMaterial 属于隐藏 API，
-     * 用反射调用避免编译期依赖 hidden-api-stub。
+     * Export RFC 5705 keying material from the TLS session.
+     * Conscrypt is built into Android, but exportKeyingMaterial is a hidden API; reflection
+     * avoids a compile-time dependency on hidden-api-stub.
      */
     private fun exportKeyingMaterial(sslSocket: SSLSocket): ByteArray {
         val cls = Class.forName("com.android.org.conscrypt.Conscrypt")

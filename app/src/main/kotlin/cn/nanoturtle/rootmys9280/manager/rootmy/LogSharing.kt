@@ -3,12 +3,13 @@ package cn.nanoturtle.rootmys9280.manager.rootmy
 import android.content.Context
 
 /**
- * 运行日志共享方式。首次启动时询问，之后可在「设置 → 隐私」里随时修改。
+ * Run-log sharing preference. Asked on first launch and can be changed anytime under
+ * "Settings -> Privacy".
  *
- * 三个选项对应三种上传时机：
- * - [ALWAYS]：每次运行结束后自动上传，不需要用户确认。
- * - [MANUAL]：运行结束后弹一次提示，由用户决定这一次传不传。
- * - [NEVER]：只留在本机，绝不联网。
+ * The three options correspond to three upload timings:
+ * - [ALWAYS]: upload automatically after each run, without asking the user.
+ * - [MANUAL]: prompt the user after each run and let them decide whether to upload that log.
+ * - [NEVER]: keep logs on the device; never connect to the network.
  */
 enum class LogSharing {
     ALWAYS,
@@ -17,7 +18,8 @@ enum class LogSharing {
     ;
 
     companion object {
-        /** 存量安装（升级上来的老用户）默认手动，避免在用户没做过选择时静默上传。 */
+        /** Existing installations (users upgrading from an older version) default to manual,
+         * avoiding silent uploads before the user has made a choice. */
         val DEFAULT = MANUAL
 
         fun parse(raw: String?): LogSharing =
@@ -26,10 +28,10 @@ enum class LogSharing {
 }
 
 /**
- * 首次启动引导（必读指南 / 通知权限 / 日志共享）的持久化状态。
+ * Persisted state for the first-launch guide (required guide / notification permission / log sharing).
  *
- * 全部存在 `SharedPreferences("settings")` 里，与应用其余偏好同一个文件，
- * 这样清数据/备份的行为与其它设置一致。
+ * All state is stored in `SharedPreferences("settings")`, the same file as the app's other
+ * preferences, so data clearing and backups behave consistently.
  */
 object OnboardingPrefs {
 
@@ -42,14 +44,15 @@ object OnboardingPrefs {
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    /** 引导是否已完成（完成过就不再自动弹出）。 */
+    /** Whether onboarding has been completed (if so, it is not shown automatically again). */
     fun isDone(context: Context): Boolean = prefs(context).getBoolean(KEY_ONBOARDING_DONE, false)
 
     fun markDone(context: Context) {
         prefs(context).edit().putBoolean(KEY_ONBOARDING_DONE, true).apply()
     }
 
-    /** 用户是否已确认读过必读指南（关于页/设置页据此决定是否再提示）。 */
+    /** Whether the user confirmed reading the required guide (used by the About/Settings pages
+     * to decide whether to show another reminder). */
     fun isWikiAccepted(context: Context): Boolean =
         prefs(context).getBoolean(KEY_WIKI_ACCEPTED, false)
 
@@ -64,7 +67,8 @@ object OnboardingPrefs {
         prefs(context).edit().putString(KEY_LOG_SHARING, mode.name).apply()
     }
 
-    /** 通知权限是否已经问过一次（系统弹窗只弹一次，问过就不再自动拉起）。 */
+    /** Whether notification permission has already been requested (the system dialog appears
+     * only once, so do not launch it automatically again). */
     fun isNotificationAsked(context: Context): Boolean =
         prefs(context).getBoolean(KEY_NOTIF_ASKED, false)
 
@@ -73,8 +77,9 @@ object OnboardingPrefs {
     }
 
     /**
-     * 让首次引导重新出现（调试项：验证引导本身，或用户想再看一遍）。
-     * 只清「已完成」标记；指南已读、通知已问、日志共享选择都保留。
+     * Show first-launch onboarding again (for testing the guide or if the user wants to see it again).
+     * Clear only the "completed" flag; retain the guide-read, notification-requested, and
+     * log-sharing preferences.
      */
     fun resetOnboarding(context: Context) {
         prefs(context).edit().putBoolean(KEY_ONBOARDING_DONE, false).apply()

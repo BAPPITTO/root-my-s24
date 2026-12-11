@@ -27,24 +27,25 @@ import org.bouncycastle.operator.jcajce.JcaContentSignerBuilder
 import java.io.ByteArrayInputStream
 
 /**
- * 无线调试 ADB 认证密钥：RSA-2048 密钥对 + Android 二进制公钥格式 + 自签名 X509 证书。
+ * Wireless debugging ADB authentication key: RSA-2048 key pair + Android binary public-key
+ * format + self-signed X.509 certificate.
  *
- * 参考 Shizuku（Apache-2.0）的 AdbKey：
- * - [adbPublicKey]：Android 二进制 RSAPublicKey 结构体（524B）base64 + " <name>\0"，
- *   与 adb 的 authorized_keys 格式一致，配对 PeerInfo 与 AUTH_RSAPUBLICKEY 都发它
- * - [sslContext]：TLSv1.3 客户端认证上下文（自签名证书，CN=00），
- *   用于 adb pair（TLS + SPAKE2）与 connect（STLS 升级）两个阶段
+ * Based on Shizuku's (Apache-2.0) AdbKey:
+ * - [adbPublicKey]: Android binary RSAPublicKey structure (524B), base64 + " <name>\0",
+ *   matching adb's authorized_keys format; sent for both pairing PeerInfo and AUTH_RSAPUBLICKEY
+ * - [sslContext]: TLSv1.3 client-authentication context (self-signed certificate, CN=00),
+ *   used during both adb pair (TLS + SPAKE2) and connect (STLS upgrade)
  */
 class AdbKey(private val keyPair: KeyPair, private val name: String = "adbkey") {
 
     private val privateKey: RSAPrivateKey = keyPair.private as RSAPrivateKey
     private val publicKey: RSAPublicKey = keyPair.public as RSAPublicKey
 
-    // ---- Android 二进制公钥（与 Shizuku 相同实现）----
+    // ---- Android binary public key (same implementation as Shizuku) ----
 
     val adbPublicKey: ByteArray by lazy { publicKey.adbEncoded(name) }
 
-    /** 对 AUTH token 签名（adb 认证算法是 RSA-SHA1）。 */
+    /** Sign the AUTH token (adb uses RSA-SHA1 for authentication). */
     fun sign(data: ByteArray?): ByteArray {
         val sig = Signature.getInstance("SHA1withRSA")
         sig.initSign(privateKey)
@@ -52,7 +53,7 @@ class AdbKey(private val keyPair: KeyPair, private val name: String = "adbkey") 
         return sig.sign()
     }
 
-    // ---- TLS 客户端认证（配对 & STLS 连接共用）----
+    // ---- TLS client authentication (shared by pairing and STLS connection) ----
 
     private val certificate: X509Certificate by lazy {
         val signer = JcaContentSignerBuilder("SHA256withRSA").build(privateKey)
@@ -86,8 +87,9 @@ class AdbKey(private val keyPair: KeyPair, private val name: String = "adbkey") 
         override fun chooseServerAlias(keyType: String, issuers: Array<out Principal>?, socket: Socket?): String? = null
     }
 
-    // ADB 无线配对使用自签名证书，认证靠配对码（TLS-PAIRING 协议），
-    // 信任任意证书是协议要求，非安全缺陷。
+    // ADB wireless pairing uses a self-signed certificate and authenticates with the pairing
+    // code (TLS-PAIRING protocol). Trusting any certificate is required by the protocol,
+    // not a security flaw.
     @SuppressLint("TrustAllX509TrustManager", "CustomX509TrustManager")
     private val trustManager = object : X509ExtendedTrustManager() {
         override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?, socket: Socket?) {}
@@ -106,7 +108,7 @@ class AdbKey(private val keyPair: KeyPair, private val name: String = "adbkey") 
     }
 }
 
-// ---- Android 二进制公钥编码（https://cs.android.com/.../libcrypto_utils/android_pubkey.c）----
+// ---- Android binary public-key encoding (https://cs.android.com/.../libcrypto_utils/android_pubkey.c) ----
 
 private const val ANDROID_PUBKEY_MODULUS_SIZE = 2048 / 8
 private const val ANDROID_PUBKEY_MODULUS_SIZE_WORDS = ANDROID_PUBKEY_MODULUS_SIZE / 4

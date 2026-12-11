@@ -32,14 +32,16 @@ import androidx.compose.foundation.layout.aspectRatio
 import cn.nanoturtle.rootmys9280.manager.R
 
 /**
- * 捐赠页：展示微信 + 支付宝收款二维码。
+ * Donation page: display WeChat Pay and Alipay QR codes.
  *
- * 从关于页的「支持我们」卡片进入，全屏展示收款码，支持滚动。
+ * Opened from the "Support us" card on the About page; displays the payment QR codes full-screen
+ * and supports scrolling.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DonateScreen(onNavigateBack: () -> Unit) {
-    // 静态引用：R8 资源收缩能正确保留（动态 getIdentifier 会被 release 混淆移除）
+    // Static references are preserved by R8 resource shrinking (dynamic getIdentifier calls may
+    // be removed by release shrinking).
     val qrId = cn.nanoturtle.rootmys9280.manager.R.drawable.donate_qr
 
     Scaffold(

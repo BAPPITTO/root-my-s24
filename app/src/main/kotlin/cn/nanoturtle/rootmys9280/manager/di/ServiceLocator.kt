@@ -115,8 +115,8 @@ object ServiceLocator {
     val settings: SettingsRepository by lazy { SettingsRepository(context) }
 
     /**
-     * 免解锁 Root 流程的共享 ViewModel：RootFlow 与 Logs 两个 tab 共用同一实例，
-     * 日志实时同步且不随 tab 切换销毁。
+     * Shared ViewModel for the unlock-free root flow: RootFlow and Logs tabs use the same
+     * instance, keeping logs synchronized in real time and preserving them when switching tabs.
      */
     val rootViewModel: cn.nanoturtle.rootmys9280.manager.rootmy.RootViewModel by lazy {
         cn.nanoturtle.rootmys9280.manager.rootmy.RootViewModel(context as android.app.Application)

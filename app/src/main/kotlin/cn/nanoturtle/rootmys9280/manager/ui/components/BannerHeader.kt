@@ -14,8 +14,8 @@ import cn.nanoturtle.rootmys9280.ui.ambience.AmbienceKind
 import cn.nanoturtle.rootmys9280.ui.ambience.AmbientHeader
 
 /**
- * 页面顶部的动态 banner（Vector ambience 同款）：
- * 大标题 + 副标题，背后是当前设置的动态背景（迷宫/电路/矩阵/雪花）。
+ * Animated banner at the top of the page (matching Vector ambience):
+ * large title + subtitle over the currently selected animated background (maze/circuit/matrix/snowflakes).
  */
 @Composable
 fun BannerHeader(
@@ -35,6 +35,7 @@ fun BannerHeader(
             Text(
                 text = title,
                 style = MaterialTheme.typography.headlineMedium,
+                fontWeight = androidx.compose.ui.text.font.FontWeight.SemiBold,
             )
             Text(
                 text = subtitle,

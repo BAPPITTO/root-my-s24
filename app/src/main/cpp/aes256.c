@@ -1,6 +1,6 @@
 /*
- * AES-256 解密（FIPS 197）。仅实现单块 ECB 解密，见 aes256.h 的说明。
- * 密钥扩展用标准 Rijndael 密钥表（AES-256: Nk=8, Nr=14）。
+ * AES-256 decryption (FIPS 197). Implements only single-block ECB decryption; see aes256.h.
+ * Key expansion uses the standard Rijndael key schedule (AES-256: Nk=8, Nr=14).
  */
 #include "aes256.h"
 
@@ -50,7 +50,7 @@ static const uint8_t INV_SBOX[256] = {
 
 static uint8_t xtime(uint8_t x) { return (uint8_t)((x << 1) ^ ((x & 0x80) ? 0x1b : 0)); }
 
-/* 在 GF(2^8) 上乘以任意常数（用于 InvMixColumns 的 9/11/13/14）。 */
+/* Multiply by an arbitrary constant in GF(2^8) (used for 9/11/13/14 in InvMixColumns). */
 static uint8_t gmul(uint8_t a, uint8_t b) {
     uint8_t p = 0;
     for (int i = 0; i < 8; i++) {
@@ -63,7 +63,7 @@ static uint8_t gmul(uint8_t a, uint8_t b) {
     return p;
 }
 
-/* 生成解密轮密钥。 */
+/* Generate decryption round keys. */
 static void key_expand(const uint8_t key[32], uint8_t rk[NR + 1][16]) {
     uint8_t w[NB * (NR + 1)][4];
     for (int i = 0; i < NK; i++) memcpy(w[i], key + 4 * i, 4);
@@ -98,15 +98,15 @@ static void inv_sub_bytes(uint8_t s[16]) {
     for (int i = 0; i < 16; i++) s[i] = INV_SBOX[s[i]];
 }
 
-/* 状态按列主序存放，与 FIPS 197 的图示一致。 */
+/* State is stored in column-major order, as shown in FIPS 197. */
 static void inv_shift_rows(uint8_t s[16]) {
     uint8_t t;
-    /* 第 1 行左移 3（=右移 1） */
+    /* Shift row 1 left by 3 (= right by 1). */
     t = s[13]; s[13] = s[9]; s[9] = s[5]; s[5] = s[1]; s[1] = t;
-    /* 第 2 行交换 */
+    /* Swap row 2. */
     t = s[2]; s[2] = s[10]; s[10] = t;
     t = s[6]; s[6] = s[14]; s[14] = t;
-    /* 第 3 行左移 1（=右移 3） */
+    /* Shift row 3 left by 1 (= right by 3). */
     t = s[3]; s[3] = s[7]; s[7] = s[11]; s[11] = s[15]; s[15] = t;
 }
 

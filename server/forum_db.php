@@ -1,19 +1,20 @@
 <?php
 /**
- * RootMyS24 讨论区 —— 数据层：连接、建表/迁移、公共助手
+ * RootMyS24 forum — data layer: connection, schema/migrations, and shared helpers
  *
- * 本文件会随仓库开源，因此**不含任何凭据**。数据库账号按以下顺序解析：
- *   1. db_secret.php            （推荐：服务器上单独放，不进仓库）
- *   2. forum_secret.php['db']   （与令牌闸门共用同一个秘密文件）
- *   3. 环境变量 RMS24_DB_DSN / RMS24_DB_USER / RMS24_DB_PASS
+ * This file is public with the repository and contains **no credentials**.
+ * Database credentials are resolved in this order:
+ *   1. db_secret.php            (recommended: stored separately on the server)
+ *   2. forum_secret.php['db']   (shared secret file with the token gate)
+ *   3. Environment variables RMS24_DB_DSN / RMS24_DB_USER / RMS24_DB_PASS
  *
- * 表结构用 CREATE TABLE IF NOT EXISTS + 幂等 ALTER 描述，首次访问自动升级，
- * 部署 = 上传文件。
+ * The schema uses CREATE TABLE IF NOT EXISTS and idempotent ALTER statements.
+ * The first visit applies migrations; deployment only requires uploading the files.
  */
 declare(strict_types=1);
 
 // ─────────────────────────────────────────────────────────────
-// 连接与建表
+// Connect and create tables
 // ─────────────────────────────────────────────────────────────
 
 function rms24_db(): PDO
@@ -62,7 +63,7 @@ function rms24_db(): PDO
     return $pdo;
 }
 
-/** 列是否存在（用于幂等迁移）。 */
+/** Check whether a column exists (for idempotent migrations). */
 function rms24_has_column(PDO $pdo, string $table, string $column): bool
 {
     $st = $pdo->prepare(
@@ -73,7 +74,7 @@ function rms24_has_column(PDO $pdo, string $table, string $column): bool
     return (int)$st->fetchColumn() > 0;
 }
 
-/** 建表 + 迁移（幂等）。 */
+/** Create tables and apply migrations (idempotently). */
 function rms24_schema(PDO $pdo): bool
 {
     static $done = false;
@@ -173,7 +174,7 @@ CREATE TABLE IF NOT EXISTS forum_rate (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
 SQL);
 
-    // ── 从"匿名版"升级到"用户系统"：老表补列（幂等） ──────────────
+    // ── Upgrade from the anonymous version to the user system: add columns to old tables ──
     $alters = [
         ['forum_threads', 'user_id', 'ALTER TABLE forum_threads ADD COLUMN user_id INT UNSIGNED NULL DEFAULT NULL AFTER install_hash'],
         ['forum_threads', 'likes',   'ALTER TABLE forum_threads ADD COLUMN likes INT UNSIGNED NOT NULL DEFAULT 0 AFTER views'],
@@ -192,7 +193,7 @@ SQL);
 }
 
 // ─────────────────────────────────────────────────────────────
-// 基础助手
+// Basic helpers
 // ─────────────────────────────────────────────────────────────
 
 function rms24_now(): string
@@ -205,7 +206,7 @@ function fh(?string $s): string
     return htmlspecialchars((string)$s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 }
 
-/** 输入清洗：去掉控制字符、统一换行、压缩空行、限长。 */
+/** Sanitize input: remove control characters, normalize newlines, collapse blank lines, and limit length. */
 function forum_clean_text(string $s, int $max): string
 {
     $s = str_replace(["\r\n", "\r"], "\n", $s);
@@ -215,14 +216,14 @@ function forum_clean_text(string $s, int $max): string
     return mb_substr($s, 0, $max);
 }
 
-/** 单行清洗（标题、昵称等）。 */
+/** Sanitize a single line (titles, nicknames, etc.). */
 function forum_clean_line(string $s, int $max): string
 {
     $s = trim((string)preg_replace('/\s+/u', ' ', strip_tags(str_replace(["\n", "\r"], ' ', $s))));
     return mb_substr($s, 0, $max);
 }
 
-/** 相对时间。 */
+/** Relative time. */
 function forum_ago(string $datetime): string
 {
     $ts = strtotime($datetime);
@@ -231,21 +232,21 @@ function forum_ago(string $datetime): string
     }
     $d = time() - $ts;
     if ($d < 60) {
-        return '刚刚';
+        return 'just now';
     }
     if ($d < 3600) {
-        return intdiv($d, 60) . ' 分钟前';
+        return intdiv($d, 60) . ' minutes ago';
     }
     if ($d < 86400) {
-        return intdiv($d, 3600) . ' 小时前';
+        return intdiv($d, 3600) . ' hours ago';
     }
     if ($d < 86400 * 30) {
-        return intdiv($d, 86400) . ' 天前';
+        return intdiv($d, 86400) . ' days ago';
     }
     return date('Y-m-d', $ts);
 }
 
-/** 匿名代号展示名（未登录发言时使用）。 */
+/** Anonymous display name (used for posts made while logged out). */
 function forum_user_label(string $installHash, string $nickname = ''): string
 {
     $nickname = trim($nickname);
@@ -253,34 +254,34 @@ function forum_user_label(string $installHash, string $nickname = ''): string
     if ($nickname !== '') {
         return $nickname;
     }
-    return '匿名 ' . ($uid !== '' ? $uid : '访客');
+    return 'Anonymous ' . ($uid !== '' ? $uid : 'Visitor');
 }
 
 // ─────────────────────────────────────────────────────────────
-// 用户系统
+// User system
 // ─────────────────────────────────────────────────────────────
 
-/** 用户名规则：2–16 字，中文/字母/数字/下划线/连字符，不能纯数字。 */
+/** Username rules: 2–16 characters, Han characters/letters/digits/underscore/hyphen, not digits only. */
 function forum_username_error(string $name): string
 {
     $len = mb_strlen($name);
     if ($len < 2 || $len > 16) {
-        return '用户名需要 2–16 个字';
+        return 'Username must be 2–16 characters';
     }
     if (!preg_match('/^[\p{Han}A-Za-z0-9_-]+$/u', $name)) {
-        return '用户名只能用中文、字母、数字、下划线或连字符';
+        return 'Username may contain Han characters, letters, digits, underscores, or hyphens only';
     }
     if (preg_match('/^\d+$/', $name)) {
-        return '用户名不能是纯数字';
+        return 'Username cannot consist of digits only';
     }
-    // 保留字：只挡明显的官方冒名，站长本人的 NanoTurtle 不在此列
-    if (preg_match('/^(admin|administrator|root|管理员|官方|system|moderator)$/iu', $name)) {
-        return '该用户名为保留字';
+    // Reserved names prevent obvious impersonation; the site owner's NanoTurtle account is not included.
+    if (preg_match('/^(admin|administrator|root|system|moderator|official)$/iu', $name)) {
+        return 'That username is reserved';
     }
     return '';
 }
 
-/** 头像：由用户名派生色相（不依赖任何外部资源）。 */
+/** Avatar hue derived from the username (no external resources required). */
 function forum_avatar(string $name): array
 {
     $h = (int)hexdec(substr(md5($name !== '' ? $name : 'anon'), 0, 6));
@@ -289,7 +290,7 @@ function forum_avatar(string $name): array
     return [$hue, $initials];
 }
 
-/** 由 id 取用户。 */
+/** Get a user by ID. */
 function forum_user(PDO $pdo, int $id): ?array
 {
     if ($id <= 0) {
@@ -308,18 +309,18 @@ function forum_user_by_name(PDO $pdo, string $name): ?array
 }
 
 // ─────────────────────────────────────────────────────────────
-// 分类与限速
+// Categories and rate limits
 // ─────────────────────────────────────────────────────────────
 
 function forum_topics(): array
 {
     return [
-        'discuss' => '讨论',
-        'help'    => '求助',
-        'share'   => '分享',
-        'guide'   => '教程',
-        'bug'     => '反馈',
-        'other'   => '其他',
+        'discuss' => 'Discussion',
+        'help'    => 'Help',
+        'share'   => 'Sharing',
+        'guide'   => 'Guides',
+        'bug'     => 'Feedback',
+        'other'   => 'Other',
     ];
 }
 
@@ -329,7 +330,7 @@ function forum_topic_label(string $topic): string
     return $all[$topic] ?? $all['other'];
 }
 
-/** 分类色相：让列表一眼能分出板块。 */
+/** Category hue, so sections are easy to distinguish in the list. */
 function forum_topic_hue(string $topic): int
 {
     return [
@@ -342,7 +343,7 @@ function forum_topic_hue(string $topic): int
     ][$topic] ?? 210;
 }
 
-/** 数据库限速：true = 应拒绝。 */
+/** Database rate limit: true means the request should be rejected. */
 function forum_rate_limit(PDO $pdo, string $bucket, string $key, int $limit, int $window): bool
 {
     $now = time();
@@ -359,7 +360,7 @@ function forum_rate_limit(PDO $pdo, string $bucket, string $key, int $limit, int
     return false;
 }
 
-/** 距上次发帖的间隔（秒）。 */
+/** Time since the previous post (seconds). */
 function forum_too_fast(PDO $pdo, string $installHash, int $seconds, int $userId = 0): bool
 {
     if ($userId > 0) {
@@ -378,9 +379,9 @@ function forum_too_fast(PDO $pdo, string $installHash, int $seconds, int $userId
 }
 
 // ─────────────────────────────────────────────────────────────
-// 正文渲染：先转义再套用极小 Markdown 子集
-//   围栏代码块、`行内代码`、**粗体**、*斜体*、> 引用、链接、换行
-//   任何情况下都不允许原始 HTML 通过。
+// Render body: escape first, then apply a minimal Markdown subset:
+// fenced code blocks, `inline code`, **bold**, *italic*, > quotes, links, and line breaks.
+// Raw HTML is never allowed through.
 // ─────────────────────────────────────────────────────────────
 
 function forum_render_body(string $body): string
@@ -388,7 +389,7 @@ function forum_render_body(string $body): string
     $t = str_replace(["\r\n", "\r"], "\n", $body);
     $t = (string)preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/u', '', $t);
 
-    // 1) 先摘出围栏代码块（其内容单独转义，不再套用其它规则）
+    // 1) Extract fenced code blocks first (escape their contents separately; apply no other rules).
     $blocks = [];
     $t = (string)preg_replace_callback(
         '/```([A-Za-z0-9_+.-]*)\n(.*?)```/s',
@@ -396,13 +397,13 @@ function forum_render_body(string $body): string
             $code = fh(rtrim($m[2], "\n"));
             $lang = $m[1] !== '' ? '<span class="code-lang">' . fh($m[1]) . '</span>' : '<span class="code-lang">code</span>';
             $blocks[] = '<div class="codeblock"><div class="code-head">' . $lang
-                . '<button class="copy" type="button" data-copy>复制</button></div><pre><code>' . $code . '</code></pre></div>';
+                . '<button class="copy" type="button" data-copy>Copy</button></div><pre><code>' . $code . '</code></pre></div>';
             return "\x02B" . (count($blocks) - 1) . "\x02";
         },
         $t
     );
 
-    // 2) 整体转义后套用轻量标记
+    // 2) Escape the rest and apply lightweight formatting.
     $t = fh($t);
     $t = (string)preg_replace('/^&gt;\s?(.*)$/m', '<blockquote>$1</blockquote>', $t);
     $t = (string)preg_replace('/`([^`\n]+)`/u', '<code>$1</code>', $t);
@@ -415,7 +416,7 @@ function forum_render_body(string $body): string
     );
     $t = nl2br($t, false);
 
-    // 3) 还原代码块
+    // 3) Restore code blocks.
     return (string)preg_replace_callback(
         '/\x02B(\d+)\x02/',
         static fn(array $m): string => $blocks[(int)$m[1]] ?? '',

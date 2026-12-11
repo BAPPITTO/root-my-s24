@@ -1,15 +1,15 @@
 # v3.5.6
 
-## 0x00 界面修正
+## 0x00 Interface fixes
 
-- 设置 → 隐私：隐私政策不再是一张单独浮在外面的卡片，和「日志共享」合并成一组三行
-- 关于 → 必读指南：隐私政策入口同样并进同一组，间距和其它分区一致
+- Settings → Privacy: the privacy policy is no longer a separate floating card; it has been combined with "Log sharing" into one three-row group
+- About → Must-read guide: the privacy-policy entry has likewise been added to the same group, with spacing consistent with other sections
 
-## 0x01 安装标识
+## 0x01 Install identifier
 
-隐私政策里写「设置 → 隐私 能看到安装标识」，但之前只有点版本号七下才在调试分区里出现。
-本版把安装标识直接放到 设置 → 隐私 这一组里，删日志时照着发给开发者就行。
+The privacy policy said that the install identifier was available under "Settings → Privacy," but previously it appeared in the Debug section only after tapping the version number seven times.
+This release places the install identifier directly in the Settings → Privacy group, so users can send it to the developer when requesting log deletion.
 
-## 0x02 其他
+## 0x02 Other
 
-- 无功能改动，只修界面与入口
+- No functional changes; only interface and entry-point fixes

@@ -1,114 +1,114 @@
-# 韩版 SM-F741N DZE1（b6q）适配定标报告
+# Korean SM-F741N DZE1 (b6q) Adaptation Calibration Report
 
-> 定标日期：2026-10-18
-> 状态：**已实测成功**（beta.191 由韩版用户验证，issue #16，v3.5.1 起按已实测发布）
-> 目标：`fusion-s24u` → `src/targets/b6q-F741NKSS4DZE1/`
-> 素材：`devices_ports/f741n_unpacked/`（SM-F741N 韩版 Z Flip6，F741NKSS4DZE1，boot.img sha256 `0037d7ebd4f19cf858c471f22507947aa3087ac51d276f87700e87d2f86ce8c0`）
-> 触发：韩版用户求助 —— F741N 此前无对应载荷与 KernelSU 驱动
+> Calibration date: 2026-10-18
+> Status: **Verified successful** (tested by a Korean user in beta.191, issue #16; released as tested starting in v3.5.1)
+> Target: `fusion-s24u` → `src/targets/b6q-F741NKSS4DZE1/`
+> Source: `devices_ports/f741n_unpacked/` (Korean SM-F741N Z Flip6, F741NKSS4DZE1, boot.img sha256 `0037d7ebd4f19cf858c471f22507947aa3087ac51d276f87700e87d2f86ce8c0`)
+> Trigger: request for help from a Korean user — F741N previously had no matching payload or KernelSU driver
 
 ---
 
-## 1. 内核信息
+## 1. Kernel Information
 
-| 项 | 韩版 F741N DZE1 | 美版 S926U1 DZE2（对照） |
+| Item | Korean F741N DZE1 | US S926U1 DZE2 (comparison) |
 |---|---|---|
-| 内核版本 | `6.1.145-android14-11-33418572-abF741NKSS4DZE1` | `…-33419968-abS926USQS6DZE2` |
-| 构建号 | **33418572** | 33419968 |
-| 构建时间 | 2026-05-15 05:58 UTC | 2026-05-18 08:39 UTC |
-| 编译器 | clang 17.0.2 (r487747c) | 同 |
-| KIMAGE_TEXT_BASE | `0xffffffc008000000` | 同 |
+| Kernel version | `6.1.145-android14-11-33418572-abF741NKSS4DZE1` | `…-33419968-abS926USQS6DZE2` |
+| Build number | **33418572** | 33419968 |
+| Build time | 2026-05-15 05:58 UTC | 2026-05-18 08:39 UTC |
+| Compiler | clang 17.0.2 (r487747c) | Same |
+| KIMAGE_TEXT_BASE | `0xffffffc008000000` | Same |
 | boot.img | 100,663,296 B | 100,663,296 B |
-| raw kernel | 38,005,248 B | 同 |
-| 恢复出的 ELF | `vmlinux_f741n_dze1.elf`（43,070,883 B，107,253 条符号记录） | — |
+| raw kernel | 38,005,248 B | Same |
+| Recovered ELF | `vmlinux_f741n_dze1.elf` (43,070,883 B, 107,253 symbol records) | — |
 
-**与美版 DZE2 同内核分支**（同 clang、同 KIMAGE，构建号差 1396），比两台 DZE2 参考机早 3–4 天编译。
+**Same kernel branch as US DZE2** (same clang and KIMAGE, build number differs by 1396), compiled 3–4 days earlier than the two DZE2 reference devices.
 
-## 2. 定标方法
+## 2. Calibration Method
 
-1. `magiskboot unpack` → raw kernel（38,005,248 B）
-2. `vmlinux-to-elf` → `vmlinux_f741n_dze1.elf`（107,253 条符号记录）
-3. 与美版/港版 ELF 全量符号对比：`llvm-nm -n --defined-only` 提取 `(name,type) → addr` 全表，按 `name+type` 对齐（103,520 个键）
-4. 非符号常量（字符串、指针表）按原始 Image 逐字节复核
-5. p0 指纹用本内核原始 Image 重新生成（脚本自带 readback 校验），并对 ELF 逐字验证
+1. `magiskboot unpack` → raw kernel (38,005,248 B)
+2. `vmlinux-to-elf` → `vmlinux_f741n_dze1.elf` (107,253 symbol records)
+3. Full symbol comparison against US/Hong Kong ELF files: `llvm-nm -n --defined-only` extracted all `(name,type) → addr` entries, aligned by `name+type` (103,520 keys)
+4. Non-symbol constants (strings, pointer tables) checked byte-for-byte against the original Image
+5. Regenerated the p0 fingerprint from this kernel's original Image (with the script's built-in readback validation) and verified it byte-for-byte against the ELF
 
-## 3. 定标结论
+## 3. Calibration Findings
 
-### 3.1 全量符号对比（vs 美版 DZE2）：103,520 个符号仅 2 项不同
+### 3.1 Full Symbol Comparison (vs. US DZE2): Only 2 of 103,520 Symbols Differ
 
-| 符号 | F741N | 美版 S926U1 | 差值 |
+| Symbol | F741N | US S926U1 | Difference |
 |---|---|---|---|
 | `task_index_to_char.state_char` | `0xffffffc009717c0e` | `0xffffffc009717be0` | +0x2e |
 | `zero_mask` | `0xffffffc009707c98` | `0xffffffc009707c6a` | +0x2e |
 
-两条均为 `.rodata` 打印用字符串常量；**代码段、数据段、函数与变量地址 100% 一致**。
+Both are `.rodata` string constants used for printing; **code/data sections and function/variable addresses match 100%**.
 
-与港版对比：6 项字符串标签差异（5 项 0x2e、1 项 0x3c，属已知「美版↔港版 `.rodata` 字符串区整体偏移」同款模式）。
+Compared with the Hong Kong version: 6 string-label differences (five by 0x2e, one by 0x3c), following the known pattern of an overall `.rodata` string-region shift between US and Hong Kong variants.
 
-### 3.2 唯一需要核对的偏移：SLIDE_NFULNL_LOGGER_OFF
+### 3.2 Only Offset Requiring Verification: SLIDE_NFULNL_LOGGER_OFF
 
-| 内核 | Image 内 `"nfnetlink_log"` 偏移 |
+| Kernel | `"nfnetlink_log"` offset in Image |
 |---|---|
-| **韩版 F741N（本目标）** | **`0x016a61b8`** |
-| 美版 DZE2（e2q-S926USQS6DZE2） | `0x016a61b8`（一致） |
-| 港版 DZE2（e3q-S9280ZHS6DZE2） | `0x016a61e6` |
+| **Korean F741N (this target)** | **`0x016a61b8`** |
+| US DZE2 (e2q-S926USQS6DZE2) | `0x016a61b8` (match) |
+| Hong Kong DZE2 (e3q-S9280ZHS6DZE2) | `0x016a61e6` |
 
-> 复核方式：原始 Image 字节 + `nfulnl_logger` 结构体首 qword 指针值双重验证。F741N 与美版同址，直接沿用美版模板无需修改；若复用港版模板则必须改为 `0x016a61b8`。
+> Verification: double-checked using the original Image bytes and the first qword pointer in the `nfulnl_logger` structure. F741N matches the US address, so the US template can be reused unchanged; if reusing the Hong Kong template, change it to `0x016a61b8`.
 
-### 3.3 p0 指纹：按 F741N 内核重新生成
+### 3.3 p0 Fingerprint: Regenerated for the F741N Kernel
 
-- 32 行 × 8 qword；与港版指纹 **256/256 相同**；与美版指纹差 **1 个 qword**：
-  - 行 `slide=0xa0000` 第 2 个 qword：港版/F741N `0x9106d0219000b001` → 美版 `0x9105e0219000b001`
-- 生成 readback 校验 256/256；同一管线用美版内核重新生成，与仓库既有 `e2q` 指纹逐字节一致（管线可信度验证）
+- 32 rows × 8 qwords; **256/256 match** the Hong Kong fingerprint; differs from the US fingerprint by **1 qword**:
+  - Row `slide=0xa0000`, second qword: Hong Kong/F741N `0x9106d0219000b001` → US `0x9105e0219000b001`
+- Readback validation passed for 256/256; regenerating from the US kernel through the same pipeline matched the repository's existing `e2q` fingerprint byte-for-byte (pipeline reliability validation)
 
-### 3.4 关键锚点与 CVE 链前提（三内核逐项核对，全部一致）
+### 3.4 Key Anchors and CVE Chain Prerequisites (Compared Across All Three Kernels; All Match)
 
-- 锚点符号（相对 KIMAGE_TEXT_BASE）：`call_usermodehelper_exec_work` `0xd39cc`、`anon_pipe_buf_ops` `0x1219d90`、`ashmem_fops` `0x13d1140`、`kmalloc_caches` `0x176c6f8`、`system_unbound_wq` `0x223ae60`、`nfulnl_logger` `0x2242a20`、`init_task` `0x224f8c0`、`root_task_group` `0x244cd80`、`selinux_state` `0x2521588`、`sysctl_bootid` `0x26046e8`
-- `remove_waiter`（偏移 `0x0111fcb8`，0x268 字节）反汇编逐字节相同；「清 `current->pi_blocked_on` 而非 `waiter->task->pi_blocked_on`」的竞态窗口在 F741N 上同样存在（全路径复核见研究仓库分析报告第 5 节）
+- Anchor symbols (relative to KIMAGE_TEXT_BASE): `call_usermodehelper_exec_work` `0xd39cc`, `anon_pipe_buf_ops` `0x1219d90`, `ashmem_fops` `0x13d1140`, `kmalloc_caches` `0x176c6f8`, `system_unbound_wq` `0x223ae60`, `nfulnl_logger` `0x2242a20`, `init_task` `0x224f8c0`, `root_task_group` `0x244cd80`, `selinux_state` `0x2521588`, `sysctl_bootid` `0x26046e8`
+- The `remove_waiter` disassembly (offset `0x0111fcb8`, 0x268 bytes) is byte-for-byte identical; the race window that clears `current->pi_blocked_on` rather than `waiter->task->pi_blocked_on` is also present on F741N (full-path verification is in section 5 of the research repository analysis report)
 
-## 4. 构建
+## 4. Build
 
 ```bash
-ANDROID_NDK_HOME=/home/nt/项目/samsung_root_research/06_工具链/android-ndk-r29 \
+ANDROID_NDK_HOME=/home/nt/project/samsung_root_research/06_toolchain/android-ndk-r29 \
   make TARGET=b6q-F741NKSS4DZE1 app stable
 ```
 
-| 产物 | 大小 | sha256 |
+| Artifact | Size | sha256 |
 |---|---|---|
-| `cve-2026-43499-app.stable.so`（App 资产） | 104,128 B（尺寸约束） | `cf0de020ee3bb1b3b9c16ced1ac5cc7193654087b199c9535d9e7a9cdd63e3ac` |
+| `cve-2026-43499-app.stable.so` (App asset) | 104,128 B (size constraint) | `cf0de020ee3bb1b3b9c16ced1ac5cc7193654087b199c9535d9e7a9cdd63e3ac` |
 | `cve-2026-43499-app.so` | 127,392 B | `9cd2b36f8195816a41c3c6a181750a613e46eb5176403cc5173ffb230fad9513` |
 | `cve-2026-43499-root` | 27,496 B | `d2dccd05d027fde632301613e65337274ef72f395173d6ffb48ceef50babba19` |
 
-内嵌标签 `b6q-F741NKSS4DZE1-app-physical-p0-oracle` 校验通过；与草案构建逐字节一致。
+Embedded label `b6q-F741NKSS4DZE1-app-physical-p0-oracle` validation passed; it is byte-for-byte identical to the draft build.
 
-### KernelSU 3.3.0（32601）
+### KernelSU 3.3.0 (32601)
 
-| 产物 | 大小 | sha256 |
+| Artifact | Size | sha256 |
 |---|---|---|
-| `kernelsu-F741N.ko`（内核驱动） | 404,840 B | `e201114262160262e09134e6f972ee25601c5a819f428a5579eea75d18f05d3c` |
-| `ksud-f741n-32601`（内嵌驱动的 ksud 资产） | 5,107,192 B | `f8648635d401a72aa8687bd5d6db0b8e84c2fe01e5c251c228b2e4e6c3852a23` |
+| `kernelsu-F741N.ko` (kernel driver) | 404,840 B | `e201114262160262e09134e6f972ee25601c5a819f428a5579eea75d18f05d3c` |
+| `ksud-f741n-32601` (ksud asset with embedded driver) | 5,107,192 B | `f8648635d401a72aa8687bd5d6db0b8e84c2fe01e5c251c228b2e4e6c3852a23` |
 
-- 模块 vermagic 与真机逐字节一致：`6.1.145-android14-11-33418572-abF741NKSS4DZE1 SMP preempt mod_unload modversions aarch64`
-- 静态审计通过：未定义符号 202 / 缺失 0 / `kallsyms` 解析 70 / CRC 不一致 0；与已发货 DZF2 模块节级对比，除 `.modinfo`（vermagic）、build-id 及 `.symtab` 少量字节外逐字节一致
-- 配套管理器需安装**官方 KernelSU v3.3.0 (32601)**；F741N 未构建 3.2.5 旧版驱动，异常时界面无可回退选项
+- Module vermagic matches the physical device byte-for-byte: `6.1.145-android14-11-33418572-abF741NKSS4DZE1 SMP preempt mod_unload modversions aarch64`
+- Static audit passed: 202 undefined symbols / 0 missing / 70 `kallsyms` resolved / 0 CRC mismatches; section-level comparison with the shipped DZF2 module is byte-for-byte identical except for a few bytes in `.modinfo` (vermagic), build-id, and `.symtab`
+- Install the **official KernelSU v3.3.0 (32601)** manager; no legacy 3.2.5 driver was built for F741N, so the interface has no fallback option if problems occur
 
-## 5. App 集成
+## 5. App Integration
 
-- 载荷资产：`cve-2026-43499-F741NKSS4DZE1`（条目 `F741NDZE1`，分组「韩版」）
-- KSU 驱动资产：`ksud-f741n-32601`（32601 / 3.3.0；vermagic 唯一对应本内核，不可与其它机型混用）
-- root 守护进程沿用共享资产 `cve-2026-43499-root`（与机型无关，UMH 协议未变）
-- `tested=true`（v3.5.1 起，beta.191 真机验证通过 issue #16）；服务端 `payloads.json` 的 `F741NDZE1` 条目已同步翻转为 `tested=true`
+- Payload asset: `cve-2026-43499-F741NKSS4DZE1` (entry `F741NDZE1`, "Korean" group)
+- KSU driver asset: `ksud-f741n-32601` (32601 / 3.3.0; vermagic uniquely matches this kernel and must not be shared with other models)
+- Root daemon uses the shared `cve-2026-43499-root` asset (device-independent; UMH protocol unchanged)
+- `tested=true` (starting in v3.5.1, physical-device validation passed in beta.191, issue #16); the `F741NDZE1` entry in server-side `payloads.json` was also updated to `tested=true`
 
-## 6. 验证清单
+## 6. Validation Checklist
 
-- [x] 符号定标（nm 103,520 + 逐字节复核）
-- [x] p0 指纹生成（readback 256/256）
-- [x] 正式 target 构建（104,128 B；与草案逐字节一致）
-- [x] KernelSU 驱动构建 + 静态审计
-- [x] 服务端清单条目配置（`tested=false`、minVc=186；`builds` 收紧为本机型三运营商构建，避免相邻机型串入统计）
-- [x] **真机验证**（beta.191，韩版用户 issue #16 反馈通过）
+- [x] Symbol calibration (nm 103,520 + byte-for-byte verification)
+- [x] p0 fingerprint generated (readback 256/256)
+- [x] Production target built (104,128 B; byte-for-byte identical to the draft)
+- [x] KernelSU driver built + static audit
+- [x] Server manifest entry configured (`tested=false`, minVc=186; `builds` narrowed to the three carrier builds for this model to avoid adjacent models appearing in statistics)
+- [x] **Physical-device validation** (passed according to Korean user feedback in beta.191, issue #16)
 
-## 7. 未采纳项与备注
+## 7. Deferred Items and Notes
 
-- `PIPE_DRAIN_SLABS` / `PIPE_RECLAIM_SLABS` 维持 10（所有目标的约定值）
-- `BUILD_FINGERPRINT` 暂为占位串（`BP4A.XXXXXXXX.XXX`）：仅元数据、不参与产物逻辑，拿到真机 `getprop ro.build.fingerprint` 后补
-- 本 target 为美版模板的直接复用（全部 `*_OFF` 无修改）；原始 Image 整体差异（F741N vs 美版 451,363 B / 15,911 段）不影响符号地址表——exploit 定标依赖的部分完全一致，剩余风险集中在真机竞态成功率
+- Keep `PIPE_DRAIN_SLABS` / `PIPE_RECLAIM_SLABS` at 10 (convention for all targets)
+- `BUILD_FINGERPRINT` is currently a placeholder (`BP4A.XXXXXXXX.XXX`): metadata only, does not affect artifact logic; fill it in after obtaining `getprop ro.build.fingerprint` from the physical device
+- This target directly reuses the US template (all `*_OFF` values unchanged); overall raw Image differences (F741N vs. US: 451,363 B / 15,911 ranges) do not affect the symbol address table—the portions used for exploit calibration match exactly, with remaining risk centered on on-device race success rate

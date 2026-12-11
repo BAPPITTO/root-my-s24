@@ -1,85 +1,85 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <string name="logs_title">日誌</string>
+    <string name="logs_title">Logs</string>
 
-    <string name="logs_word_wrap">自動換行</string>
-    <string name="logs_save">儲存問題報告…</string>
-    <string name="logs_rotate">開始新的日誌…</string>
+    <string name="logs_word_wrap">Wrap long lines</string>
+    <string name="logs_save">Save a bug report…</string>
+    <string name="logs_rotate">Start a new log…</string>
 
-    <string name="logs_search_hint">搜尋此日誌</string>
-    <string name="logs_filter">依等級與標籤篩選</string>
-    <string name="logs_filter_levels">等級</string>
-    <string name="logs_filter_tags">標籤</string>
-    <string name="logs_filter_writers">行程</string>
-    <string name="logs_filter_clear">清除篩選</string>
-    <string name="logs_filter_scanning">正在讀取整個檔案，讓篩選能涵蓋畫面之外的內容。</string>
+    <string name="logs_search_hint">Search this log</string>
+    <string name="logs_filter">Filter by level, tag and writer</string>
+    <string name="logs_filter_levels">Level</string>
+    <string name="logs_filter_tags">Tag</string>
+    <string name="logs_filter_writers">Writer</string>
+    <string name="logs_filter_clear">Clear filter</string>
+    <string name="logs_filter_scanning">Reading the whole file so the filter can see past what is on screen.</string>
 
-    <string name="logs_window">第 %1$d–%2$d 行，共 %3$d 行</string>
+    <string name="logs_window">Lines %1$d–%2$d of %3$d</string>
     <plurals name="logs_matches">
-        <item quantity="other">%1$d 行符合</item>
+        <item quantity="other">%1$d matching lines</item>
     </plurals>
-    <string name="logs_dropped">此日誌超出檢視器可索引的範圍。最早的 %1$d 行未顯示；儲存問題報告即可保留。</string>
-    <string name="logs_line_truncated">此行已截斷</string>
+    <string name="logs_dropped">This log is longer than the viewer indexes. The oldest %1$d lines are not shown; save a bug report to keep them.</string>
+    <string name="logs_line_truncated">line cut</string>
     <plurals name="logs_frames">
-        <item quantity="other">%1$d 層呼叫堆疊</item>
+        <item quantity="other">%1$d frames</item>
     </plurals>
     <plurals name="logs_more_lines">
-        <item quantity="other">還有 %1$d 行</item>
+        <item quantity="other">%1$d more lines</item>
     </plurals>
 
-    <string name="logs_state_daemon_title">無法連線到常駐程式</string>
-    <string name="logs_state_daemon_body">Vector 未執行時無從得知日誌狀況。主畫面上的狀態標示不是綠色，也是同樣的原因。</string>
-    <string name="logs_state_nofile_title">尚無日誌檔案</string>
-    <string name="logs_state_nofile_body">常駐程式正在執行，但尚未開啟此日誌。就詳細日誌而言，這通常代表詳細記錄已關閉。</string>
-    <string name="logs_state_empty_title">此日誌是空的</string>
-    <string name="logs_state_empty_body">檔案存在，但沒有寫入任何內容。就模組日誌而言，系統安靜時就是這個樣子。</string>
-    <string name="logs_state_nomatches_title">沒有符合的項目</string>
-    <string name="logs_state_nomatches_body">檔案中有內容，但目前的篩選條件把它們全部排除了。</string>
-    <string name="logs_state_failed_title">無法讀取日誌</string>
-    <string name="logs_state_failed_body">常駐程式提供了一個無法讀取的檔案：%1$s</string>
-    <string name="logs_loading">正在建立索引…</string>
+    <string name="logs_state_daemon_title">The log service is not reachable</string>
+    <string name="logs_state_daemon_body">Nothing is known about the log until the background service that streams it is running.</string>
+    <string name="logs_state_nofile_title">No log file yet</string>
+    <string name="logs_state_nofile_body">The daemon is running but has not opened this log. For the verbose log that usually means verbose logging is off.</string>
+    <string name="logs_state_empty_title">This log is empty</string>
+    <string name="logs_state_empty_body">The file exists and nothing has been written to it. For the module log that is what a quiet system looks like.</string>
+    <string name="logs_state_nomatches_title">Nothing matches</string>
+    <string name="logs_state_nomatches_body">The file has content; the current filter excludes all of it.</string>
+    <string name="logs_state_failed_title">Could not read the log</string>
+    <string name="logs_state_failed_body">The daemon handed over a file that could not be read: %1$s</string>
+    <string name="logs_loading">Indexing…</string>
 
-    <string name="logs_verbose_switch">詳細日誌</string>
-    <string name="logs_verbose_enforced">執行中的常駐程式強制開啟了此項。</string>
+    <string name="logs_verbose_switch">Verbose logging</string>
+    <string name="logs_verbose_enforced">The running daemon is forcing this on regardless.</string>
 
-    <string name="logs_jump_oldest">跳至最早一行</string>
-    <string name="logs_jump_newest">跳至最新一行</string>
+    <string name="logs_jump_oldest">Jump to the oldest line</string>
+    <string name="logs_jump_newest">Jump to the newest line</string>
 
     <string name="logs_row_detail">uid %1$d · pid %2$d · tid %3$d</string>
 
-    <string name="logs_rotate_title">開始新的日誌？</string>
-    <string name="logs_rotate_body">不會刪除任何內容。常駐程式會關閉目前的分段並新建一個；已關閉的分段仍留在磁碟上——滑動即可檢視——直到它不再屬於最近的十個分段，儲存的問題報告也仍會包含它。</string>
-    <string name="logs_rotate_confirm">開始新的日誌</string>
-    <string name="logs_rotate_done">已開始新的日誌</string>
-    <string name="logs_rotate_unreachable">無法連線常駐程式以開始新的日誌</string>
-    <string name="logs_cancel">取消</string>
+    <string name="logs_rotate_title">Start a new log?</string>
+    <string name="logs_rotate_body">Nothing is deleted. The daemon closes the current part and starts a fresh one; the closed part stays on disk — a swipe away — until it ages out of the ten most recent, and a saved bug report still includes it.</string>
+    <string name="logs_rotate_confirm">Start a new log</string>
+    <string name="logs_rotate_done">A new log has been started</string>
+    <string name="logs_rotate_unreachable">Could not reach the daemon to start a new log</string>
+    <string name="logs_cancel">Cancel</string>
 
-    <string name="logs_saving">正在收集日誌、tombstone 與 dmesg…</string>
-    <string name="logs_saved">問題報告已儲存</string>
-    <string name="logs_save_failed">無法儲存問題報告</string>
-    <string name="logs_save_failed_reason">無法儲存問題報告：%1$s</string>
-    <string name="logs_share">分享</string>
+    <string name="logs_saving">Collecting logs, tombstones and dmesg…</string>
+    <string name="logs_saved">Bug report saved</string>
+    <string name="logs_save_failed">Could not save the bug report</string>
+    <string name="logs_save_failed_reason">Could not save the bug report: %1$s</string>
+    <string name="logs_share">Share</string>
 
-    <string name="logs_filter_clear_tag">清除標籤篩選</string>
-    <string name="logs_settings">日誌設定</string>
-    <string name="logs_source_more">一併顯示框架自身的日誌</string>
-    <string name="logs_source_less">僅顯示模組日誌</string>
-    <string name="logs_verbose_summary">回報問題前請先開啟。應用程式可以讀取自己的日誌，因此持續開啟會讓應用程式有機會察覺 Vector。</string>
-    <string name="logs_trace_title">呼叫堆疊</string>
-    <string name="logs_traces_inline">就地展開呼叫堆疊</string>
-    <string name="logs_traces_inline_summary">呼叫堆疊會在所屬行下方展開。關閉後改為在獨立畫面開啟。</string>
-    <string name="logs_save_summary">將兩份日誌寫入你選擇的 zip 檔案</string>
-    <string name="logs_rotate_summary">關閉目前的分段並新建一個</string>
-    <string name="logs_part">第 %1$d/%2$d 段</string>
-    <string name="logs_part_older">較早的分段</string>
-    <string name="logs_part_newer">較新的分段</string>
+    <string name="logs_filter_clear_tag">Clear the tag filter</string>
+    <string name="logs_settings">Log settings</string>
+    <string name="logs_source_more">Include the framework\'s own lines</string>
+    <string name="logs_source_less">Show module lines only</string>
+    <string name="logs_verbose_summary">Turn this on before reporting a bug. Apps can read their own logs, so leaving it on is one way an app can spot Vector.</string>
+    <string name="logs_trace_title">Stack trace</string>
+    <string name="logs_traces_inline">Open traces in place</string>
+    <string name="logs_traces_inline_summary">A stack trace unfolds under its line. Turn this off to open it on its own screen instead.</string>
+    <string name="logs_save_summary">Writes both logs to a zip you choose</string>
+    <string name="logs_rotate_summary">Closes the current part and starts a fresh one</string>
+    <string name="logs_part">part %1$d/%2$d</string>
+    <string name="logs_part_older">Older part</string>
+    <string name="logs_part_newer">Newer part</string>
 
-    <string name="logs_clear">清空日誌…</string>
-    <string name="logs_clear_title">清空日誌？</string>
-    <string name="logs_clear_body">這會清空裝置的日誌緩衝區。已顯示在畫面上的內容會保留到你重新整理為止；新的日誌仍會繼續記錄。</string>
-    <string name="logs_clear_summary">清空裝置的日誌緩衝區</string>
-    <string name="logs_clear_confirm">清空</string>
-    <string name="logs_clear_done">日誌已清空</string>
-    <string name="logs_clear_unreachable">無法清空日誌</string>
+    <string name="logs_clear">Clear the log…</string>
+    <string name="logs_clear_title">Clear the log?</string>
+    <string name="logs_clear_body">This empties the device log buffer. Lines already on screen stay until you refresh; new lines are still captured.</string>
+    <string name="logs_clear_summary">Empties the device log buffer</string>
+    <string name="logs_clear_confirm">Clear</string>
+    <string name="logs_clear_done">The log has been cleared</string>
+    <string name="logs_clear_unreachable">Could not clear the log</string>
 </resources>

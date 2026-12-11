@@ -1,44 +1,44 @@
-# ksu-kdp：KernelSU 3.3.1 + Samsung KDP 补丁（实验）
+# ksu-kdp: KernelSU 3.3.1 + Samsung KDP patches (experimental)
 
-给「需要 module stage / 软重启不真重启」的机型用的 3.3.x 驱动。
+KernelSU 3.3.x driver for devices that need module staging or a soft reboot without a real reboot.
 
-## 补丁来源
+## Patch sources
 
-`patches/` 下的两个补丁来自社区项目
+The two patches under `patches/` come from the community project
 [Reallyliked21/dzj3-ksu-331-kdp](https://github.com/Reallyliked21/dzj3-ksu-331-kdp)：
 
-| 文件 | 作用 |
+| File | Purpose |
 |---|---|
-| `0001-samsung-kdp.patch` | KDP/RKP/DEFEX 兼容层（kprobe hook `task_defex_enforce`、`no_patch_text`、late-load staging 等） |
-| `0002-soft-reboot-module-effective.patch` | `soft_reboot()` 改成「重跑 post-fs-data + service + 重启 zygote」，KDP 上不真重启 |
+| `0001-samsung-kdp.patch` | KDP/RKP/DEFEX compatibility layer (kprobe hook `task_defex_enforce`, `no_patch_text`, late-load staging, etc.) |
+| `0002-soft-reboot-module-effective.patch` | Changes `soft_reboot()` to rerun post-fs-data and service, then restart zygote; this avoids a real reboot on KDP |
 
-许可：KernelSU GPL-3.0；补丁上游自述源自 BakaSU 的三星补丁（MIT）。分发时保留 `LICENSE` 与本节说明。
+License: KernelSU is GPL-3.0; the patch upstream states that its Samsung patches derive from BakaSU (MIT). Retain `LICENSE` and this notice when redistributing.
 
-## 构建
+## Build
 
-`.github/workflows/ksu-kdp.yml`（手动 dispatch）：
+`.github/workflows/ksu-kdp.yml` (manually dispatched):
 
-1. 拉 KernelSU `v3.3.1`；
-2. 打两个补丁；
-3. DDK 镜像 `ghcr.io/ylarod/ddk-min:android14-6.1-20260313` 编 LKM，
-   `kernel.release`/`UTS_RELEASE` 按目标设置，并给 `__versions` 补 `module_layout` CRC `0xea759d7f`；
-4. LKM 内嵌进 ksud，cargo 交叉编 aarch64；
-5. 产物：`lkm-<target>` / `ksud-<target>`。
+1. Check out KernelSU `v3.3.1`.
+2. Apply the two patches.
+3. Build the LKM in the DDK image `ghcr.io/ylarod/ddk-min:android14-6.1-20260313`,
+   setting `kernel.release`/`UTS_RELEASE` for the target and adding the `module_layout` CRC `0xea759d7f` to `__versions`.
+4. Embed the LKM in ksud and cross-compile for aarch64 with cargo.
+5. Artifacts: `lkm-<target>` / `ksud-<target>`.
 
-## 为什么只需要一份 ksud
+## Why only one ksud build is needed
 
-KernelSU v3.3.1 的 late-load 走 `ksuinit::load_module()`（用户态重定位 + `init_module`），
-vermagic 不匹配时会**从内核日志取出目标 vermagic、改写内存里的模块再重试**；
-`module_layout` 的 CRC 已在构建时补成 Samsung 内核的值。
-因此同一 KMI（`android14-6.1`）的构建（DZJ3 / One UI 9）可以共用一份 ksud。
+KernelSU v3.3.1 late-load uses `ksuinit::load_module()` (userspace relocation + `init_module`).
+If vermagic does not match, it **reads the target vermagic from the kernel log, rewrites the in-memory module, and retries**.
+The `module_layout` CRC is set to the Samsung kernel's value at build time.
+Therefore, builds with the same KMI (`android14-6.1`; DZJ3 / One UI 9) can share one ksud.
 
-App 侧对应资产：`app/src/main/assets/samtimer/ksud-331-kdp`（`ksud-331-kdp` 选项）。
+Corresponding App asset: `app/src/main/assets/samtimer/ksud-331-kdp` (the `ksud-331-kdp` option).
 
-## 配套管理器
+## Companion manager
 
-官方 **KernelSU v3.3.1**（驱动 32680）。和 3.2.5 / 3.3.0 管理器不通用。
+Official **KernelSU v3.3.1** (driver 32680). Not compatible with the 3.2.5 or 3.3.0 manager.
 
-## 风险
+## Risks
 
-- 实验功能：加载的是自编内核模块，失败可能 panic/重启
-- DZJ3 之外（One UI 9）尚未真机验证前，不要当默认驱动
+- Experimental feature: loads a custom-built kernel module; failure may cause a panic or reboot.
+- Do not use as the default driver on versions other than DZJ3 (One UI 9) until verified on a real device.

@@ -1,120 +1,120 @@
-# RootMyS24 隐私政策
+# RootMyS24 Privacy Policy
 
-更新：2026-11-07 · 作者：NanoTurtle · 适用：`cn.nanoturtle.rootmys9280`
-
----
-
-## 0x00 先说清楚
-
-RootMyS24 是个临时 root 工具，不是来收你数据的。
-
-我自己也是个学生，没那么多心思搞用户画像。写这份东西，主要是因为 App 会把运行日志传到我自己搭的服务器上，而且服务器会记到 IP，那就把这个事讲明白。
+Updated: 2026-11-07 · Author: NanoTurtle · Applies to: `cn.nanoturtle.rootmys9280`
 
 ---
 
-## 0x01 我会拿到什么
+## 0x00 First, to be clear
 
-只有在**你允许的前提下**，App 才会把这些发出去：
+RootMyS24 is a temporary root tool, not an app for collecting your data.
 
-- **运行日志**：一次 root 的完整过程，包括固件、内核、用的 payload、每一步的状态和报错
-- **设备信息**：机型、设备代号、Android 版本、SDK、App 版本、包名、APK 签名证书哈希
-- **安装标识**：首次启动时随机生成的 UUID，存在本机。不是 IMEI、不是序列号、不是 Android ID，也跨不到别的 App
-- **网络元数据**：IP 地址、User-Agent、请求时间。这个是服务器自动记的
-
-**不会碰的**：通讯录、短信、通话记录、照片文件、位置、IMEI、序列号、广告 ID、账号。App 里没有任何广告或统计 SDK。
+I am a student myself and have no interest in building user profiles. I wrote this mainly because the app sends run logs to a server I operate, and that server records IP addresses. I want to explain that clearly.
 
 ---
 
-## 0x02 日志怎么共享
+## 0x01 What I receive
 
-首次启动会问你一次，之后在 **设置 → 隐私 → 日志共享** 里随时改：
+The app sends the following only **with your permission**:
 
-- **始终**：每次跑完自动传
-- **手动**（默认）：每次跑完问你一下
-- **从不**：只留在本机，不联网
+- **Run log**: the complete process of one root attempt, including firmware, kernel, payload used, and the status and errors at each step
+- **Device information**: model, device codename, Android version, SDK, app version, package name, and APK signing certificate hash
+- **Install identifier**: a randomly generated UUID created on first launch and stored locally. It is not an IMEI, serial number, or Android ID, and is not shared across apps
+- **Network metadata**: IP address, User-Agent, and request time. These are recorded automatically by the server
 
-默认是「手动」，不会偷偷传。
-
----
-
-## 0x03 拿这些干什么
-
-1. 看你 root 失败在哪一步、哪个机型、哪个内核
-2. 适配新机型和固件
-3. 算成功率，看看 payload 和流程要不要改
-4. 服务器限流，防止被刷
-
-就这些，没了。不卖、不打广告、不做画像。
+**Data the app does not access**: contacts, SMS, call history, photos or files, location, IMEI, serial number, advertising ID, or accounts. The app contains no advertising or analytics SDK.
 
 ---
 
-## 0x04 不会干的事
+## 0x02 Log sharing
 
-- 不会用这些数据做广告
-- 不会卖给第三方
-- 不会把日志原文、IP、城市、安装标识放到公开页面上
+You are asked once on first launch. You can change this anytime under **Settings → Privacy → Log sharing**:
 
-公开的统计图只放聚合数据：次数、机型分布、成功率这些。
+- **Always**: upload automatically after every run
+- **Manual** (default): ask you after every run
+- **Never**: keep logs on this device only; do not connect to the network
 
----
-
-## 0x05 IP 地址
-
-服务器会记录请求的 IP，这是任何网站都会做的事。用途只有两个：限流（防止有人刷接口）和地区聚合统计（比如「哪个国家的用户多」）。
-
-IP 不会公开，也不会拿去做别的事。
+The default is Manual. Nothing is uploaded without your knowledge.
 
 ---
 
-## 0x06 保存和删除
+## 0x03 How the data is used
 
-日志存在我自己搭的服务器（`blog.nanoturtle.cn`），**目前没有自动清理机制**，会一直留着用于排查和统计。
+1. Determine where a root attempt failed, and on which device model and kernel
+2. Adapt the app for new device models and firmware
+3. Calculate success rates and assess whether payloads or the process need changes
+4. Apply server-side rate limits to prevent abuse
 
-如果你想让自己的日志被删掉：
-
-- 打开 设置 → 隐私，那里能看到你的安装标识
-- 到 [GitHub Issues](https://github.com/NanoTurtle1145/root-my-s24/issues) 找我，把安装标识发我
-- 我会手动删掉对应记录
-
-清除应用数据会重置安装标识，之前的日志就关联不到你的手机了。
+That is all. The data is not sold, used for advertising, or used to build profiles.
 
 ---
 
-## 0x07 权限是干嘛的
+## 0x04 What I will not do
 
-| 权限 | 干嘛用 |
+- I will not use this data for advertising
+- I will not sell it to third parties
+- I will not publish raw logs, IP addresses, cities, or install identifiers
+
+Public statistics show aggregate data only, such as counts, device-model distribution, and success rates.
+
+---
+
+## 0x05 IP addresses
+
+The server records request IP addresses, as websites generally do. They are used for only two purposes: rate limiting (to prevent API abuse) and aggregate regional statistics (for example, the number of users in each country).
+
+IP addresses are not made public or used for anything else.
+
+---
+
+## 0x06 Storage and deletion
+
+Logs are stored on a server I operate (`blog.nanoturtle.cn`). **There is currently no automatic cleanup mechanism**; logs are retained for troubleshooting and statistics.
+
+To request deletion of your logs:
+
+- Open Settings → Privacy to find your install identifier
+- Contact me through [GitHub Issues](https://github.com/NanoTurtle1145/root-my-s24/issues) and send me the identifier
+- I will manually delete the matching records
+
+Clearing app data resets the install identifier, so earlier logs can no longer be linked to your phone.
+
+---
+
+## 0x07 Why the app requests permissions
+
+| Permission | Purpose |
 |---|---|
-| `INTERNET` / `ACCESS_NETWORK_STATE` | 检查更新、在你允许时传日志 |
-| `POST_NOTIFICATIONS` | 显示 root 流程的进度 |
-| `WAKE_LOCK` | 跑的时候保持唤醒，别中途睡着 |
-| `REQUEST_INSTALL_PACKAGES` | 装 KernelSU 管理器、装更新 |
-| `QUERY_ALL_PACKAGES` | 查有没有装 KernelSU、Shizuku 这些组件 |
-| `FOREGROUND_SERVICE` | root 流程跑在前台服务里 |
+| `INTERNET` / `ACCESS_NETWORK_STATE` | Check for updates and upload logs when you allow it |
+| `POST_NOTIFICATIONS` | Show root-process progress |
+| `WAKE_LOCK` | Keep the device awake during a run |
+| `REQUEST_INSTALL_PACKAGES` | Install the KernelSU manager and updates |
+| `QUERY_ALL_PACKAGES` | Detect whether components such as KernelSU and Shizuku are installed |
+| `FOREGROUND_SERVICE` | Run the root process in a foreground service |
 
 ---
 
-## 0x08 第三方
+## 0x08 Third parties
 
-- **GitHub**：检查更新、下载 Release，受 GitHub 自己的隐私政策管
-- **Shizuku**：本地授权执行 shell，不上传数据
-- 除了上面这些和法律要求，不会给任何第三方
-
----
-
-## 0x09 你的权利
-
-- 关掉日志上传、清本地日志
-- 清应用数据重置安装标识
-- 找我删服务器上的日志
+- **GitHub**: check for updates and download Releases, subject to GitHub's privacy policy
+- **Shizuku**: authorize shell execution locally; no data is uploaded
+- No data is shared with other third parties, except as required by law
 
 ---
 
-## 0x0A 变更和联系方式
+## 0x09 Your rights
 
-政策改了会发在 GitHub 和博客，App 里也会提示。继续用就是接受新版。
+- Turn off log uploads and clear local logs
+- Clear app data to reset the install identifier
+- Ask me to delete server-side logs
 
-- GitHub：<https://github.com/NanoTurtle1145/root-my-s24/issues>
-- 博客：<https://blog.nanoturtle.cn>
+---
+
+## 0x0A Changes and contact
+
+Policy changes will be posted on GitHub and the blog, and announced in the app. Continuing to use the app means you accept the updated policy.
+
+- GitHub: <https://github.com/NanoTurtle1145/root-my-s24/issues>
+- Blog: <https://blog.nanoturtle.cn>
 
 ---
 

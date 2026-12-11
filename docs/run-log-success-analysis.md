@@ -1,75 +1,75 @@
-# 运行日志成功率整理（2026-11-16）
+# Run-log success-rate summary (2026-11-16)
 
-> 数据源：收集服务 `run_logs` 表；窗口 **近 45 天**；过滤 `source <> 'manual'`（手动上传的诊断日志不计入）、
-> `origin <> 'third_party'`（非官方签名包不计入）。
-> 统计单位是**构建号 + 引擎**，并把「一台机器反复重试」与「多台机器」分开：主指标用
-> **成功过的独立 install 数**（`ok_installs`），而不是运行次数 —— 98260 的「一次开机只跑一次」
-> 和 GhostLock 的「一轮 24-30 次 attempt」都会让运行次数失真。
+> Data source: the collection service's `run_logs` table; **most recent 45 days**; filter `source <> 'manual'` (exclude manually uploaded diagnostic logs),
+> `origin <> 'third_party'` (exclude packages not signed by the official key).
+> The unit of analysis is **build number + engine**. "Repeated retries on one device" are distinguished from "multiple devices": the primary metric is
+> the **number of independent installs with at least one success** (`ok_installs`), not the number of runs—both 98260's "one run per boot"
+> and GhostLock's "24–30 attempts per round" distort run counts.
 
-## 判定规则
+## Classification rules
 
-一个「构建号 + 引擎」组合转为**已测试**，需要同时满足：
+A "build number + engine" combination is classified as **tested** only if it meets all of these conditions:
 
-1. 近 45 天内 **≥ 3 个独立 install** 跑成功（排除同一台机器刷成功率）；
-2. 整轮成功率 ≥ 40%（GhostLock）/ ≥ 50%（98260）；
-3. 能用 App 里真实存在、且对该构建可选的载荷跑出来（不能靠手动改包）；
-4. 有明确的机型条目或共用条目可以承载它（否则先加条目）。
+1. **At least 3 independent installs** succeeded in the past 45 days (to avoid inflating the rate with one device);
+2. Overall round success rate ≥ 40% (GhostLock) / ≥ 50% (98260);
+3. Success uses a payload actually present in the app and selectable for that build (no manually modified package);
+4. There is a specific device entry or shared entry for it (otherwise, add an entry first).
 
-反例：`S9260ZHU6EZIF` 有 5 个 install 成功，但整轮成功率只有 3.7%（134 次运行）——典型的
-「偶发命中」，不转已测试。
+Counterexample: `S9260ZHU6EZIF` had 5 successful installs, but an overall success rate of only 3.7% (134 runs)—a typical
+"occasional hit"; it is not classified as tested.
 
-## 98260 引擎（posix-cpu-timers）
+## 98260 engine (posix-cpu-timers)
 
-| 构建号 | 独立 install | 成功 install | 运行数 | 成功 | 整轮成功率 | 结论 |
+| Build number | Independent installs | Successful installs | Runs | Successes | Overall round success rate | Conclusion |
 |---|---|---|---|---|---|---|
-| S928BXXS6EZJ1 | 24 | **22** | 97 | 53 | 54.6% | 已实测（EZJ1，98360 引擎） |
-| S9280ZHU6EZIF | 5 | **5** | 18 | 13 | 72.2% | 已实测（EZIF） |
-| S9210ZHS6EZJ1 | 6 | **6** | 12 | 9 | 75.0% | 同内核 34343818，由 EZJ1 条目覆盖 |
-| S9280ZHS6EZJ1 | 5 | **4** | 24 | 12 | 50.0% | 已实测（EZJ1） |
-| S928BXXU6EZIF | 8 | **7** | 18 | 12 | 66.7% | 已实测（欧版 EZIF） |
-| S921EXXU3DZIF | 2 | 2 | 20 | 11 | 55.0% | 已实测（S921E DZIF，样本偏少） |
-| S928WVLU6EZIF | 3+ | 3+ | 14 | 12 | 85.7% | 美版 S928W：样本够但无条目，暂不建 |
-| S928U1UEU6EZJD | 2 | 2 | 16 | 7 | 43.8% | 未达 install 门槛 |
-| S921BXXSIEZJ1 / S921BXXUHEZIF | 3 / 4 | **0 / 0** | 15 / 12 | 0 | 0% | Exynos：98260 也不适用于该平台 |
+| S928BXXS6EZJ1 | 24 | **22** | 97 | 53 | 54.6% | Tested (EZJ1, 98360 engine) |
+| S9280ZHU6EZIF | 5 | **5** | 18 | 13 | 72.2% | Tested (EZIF) |
+| S9210ZHS6EZJ1 | 6 | **6** | 12 | 9 | 75.0% | Same kernel 34343818; covered by the EZJ1 entry |
+| S9280ZHS6EZJ1 | 5 | **4** | 24 | 12 | 50.0% | Tested (EZJ1) |
+| S928BXXU6EZIF | 8 | **7** | 18 | 12 | 66.7% | Tested (European EZIF) |
+| S921EXXU3DZIF | 2 | 2 | 20 | 11 | 55.0% | Tested (S921E DZIF; small sample) |
+| S928WVLU6EZIF | 3+ | 3+ | 14 | 12 | 85.7% | US S928W: sufficient sample, but no entry; not adding one yet |
+| S928U1UEU6EZJD | 2 | 2 | 16 | 7 | 43.8% | Below the install threshold |
+| S921BXXSIEZJ1 / S921BXXUHEZIF | 3 / 4 | **0 / 0** | 15 / 12 | 0 | 0% | Exynos: 98260 is also incompatible with this platform |
 
-## 43499 引擎（rtmutex）
+## 43499 engine (rtmutex)
 
-| 构建号 | 独立 install | 成功 install | 运行数 | 成功 | 整轮成功率 | 结论 |
+| Build number | Independent installs | Successful installs | Runs | Successes | Overall round success rate | Conclusion |
 |---|---|---|---|---|---|---|
-| S928BXXU6EZIF | 100 | **48** | 301 | 119 | 39.5% | 已实测（S928B EZIF 基线） |
-| S9280ZCS6DZH3 | 56 | **33** | 153 | 64 | 41.8% | 已实测（DZF2 覆盖 DZE2–DZH3） |
-| S9280ZCS6DZI1 | 136 | **48** | 423 | 96 | 22.7% | DZI1 无条目，需单独载荷（r37），不转 |
-| S9280ZHU6EZIF | 41 | **20** | 122 | 51 | 41.8% | DZF2 覆盖 |
-| S9280ZCS6DZG1 | 26 | **13** | 115 | 33 | 28.7% | DZF2 覆盖 |
-| **F9560ZCS4DZH5** | 15 | **10** | 143 | 60 | 42.0% | **本次新增条目**（港版 Fold6，共用 DZF2 载荷） |
-| **S928U1UEU6EZIF** | 13 | **7** | 34 | 18 | 52.9% | 美版 S928U1：用 S928B EZIF 载荷成功，条目待评估（美版无 Region） |
-| **F956NKSU4EZIH** | 9 | **6** | 33 | 21 | 63.6% | **本次新增条目**（韩版 Fold6，共用 S928B EZIF 载荷） |
-| S9210ZCS6DZI1 | 25 | 11 | 135 | 15 | 11.1% | 已实测（S9210 DZI1 条目） |
-| S9210ZCS6DZH3 | 5 | **5** | 24 | 17 | 70.8% | DZF2 覆盖（DZH3 在范围内） |
-| S9280ZCS6DZF2 | 7 | 4 | 11 | 7 | 63.6% | DZF2 基线 |
-| **W9025ZCS4DZH5** | 3 | **3** | 39 | 29 | 74.4% | **本次新增条目**（W25 DZH5） |
-| **W9025ZCS4DZG3** | 4 | **4** | 4 | 4 | 100% | **本次条目转已测试** |
-| S9280ZCS6DZE2 / S9280ZHS6DZG1 | — | ≤1 | — | — | 低 | 不转 |
-| CZB2（S9210/S9280ZCS5CZB2） | 3 | 2 | 7 | 2 | 28.6% | 保持未测试 |
-| S9260ZHU6EZIF | 9 | 5 | 134 | 5 | 3.7% | 反例：偶发命中，不转 |
-| S928BXXS6EZJ1 | 42 | 2 | 110 | 4 | 3.6% | EZJ1 上 43499 已修复，不应再用（故新增 98260 条目） |
+| S928BXXU6EZIF | 100 | **48** | 301 | 119 | 39.5% | Tested (S928B EZIF baseline) |
+| S9280ZCS6DZH3 | 56 | **33** | 153 | 64 | 41.8% | Tested (DZF2 covers DZE2–DZH3) |
+| S9280ZCS6DZI1 | 136 | **48** | 423 | 96 | 22.7% | No DZI1 entry; needs a separate payload (r37); not promoted |
+| S9280ZHU6EZIF | 41 | **20** | 122 | 51 | 41.8% | Covered by DZF2 |
+| S9280ZCS6DZG1 | 26 | **13** | 115 | 33 | 28.7% | Covered by DZF2 |
+| **F9560ZCS4DZH5** | 15 | **10** | 143 | 60 | 42.0% | **Entry added in this update** (Hong Kong Fold6, shares DZF2 payload) |
+| **S928U1UEU6EZIF** | 13 | **7** | 34 | 18 | 52.9% | US S928U1: succeeded with S928B EZIF payload; entry under evaluation (US has no Region) |
+| **F956NKSU4EZIH** | 9 | **6** | 33 | 21 | 63.6% | **Entry added in this update** (Korean Fold6, shares S928B EZIF payload) |
+| S9210ZCS6DZI1 | 25 | 11 | 135 | 15 | 11.1% | Tested (S9210 DZI1 entry) |
+| S9210ZCS6DZH3 | 5 | **5** | 24 | 17 | 70.8% | Covered by DZF2 (DZH3 is in range) |
+| S9280ZCS6DZF2 | 7 | 4 | 11 | 7 | 63.6% | DZF2 baseline |
+| **W9025ZCS4DZH5** | 3 | **3** | 39 | 29 | 74.4% | **Entry added in this update** (W25 DZH5) |
+| **W9025ZCS4DZG3** | 4 | **4** | 4 | 4 | 100% | **Entry promoted to tested in this update** |
+| S9280ZCS6DZE2 / S9280ZHS6DZG1 | — | ≤1 | — | — | Low | Not promoted |
+| CZB2 (S9210/S9280ZCS5CZB2) | 3 | 2 | 7 | 2 | 28.6% | Remains untested |
+| S9260ZHU6EZIF | 9 | 5 | 134 | 5 | 3.7% | Counterexample: occasional hit; not promoted |
+| S928BXXS6EZJ1 | 42 | 2 | 110 | 4 | 3.6% | 43499 is fixed on EZJ1 and should no longer be used (hence the new 98260 entry) |
 
-## 本轮实际改动
+## Changes made in this update
 
-| 变更 | 依据 |
+| Change | Evidence |
 |---|---|
-| 新增 `S928BEZJ1`（98260 + 3.2.5） | 22 个独立 install 成功；避免 EZJ1 用户误用 43499 的 EZIF 条目（3.6%） |
-| 新增 `S9280EZJ1`（98260 + 3.2.5） | 4 个独立 install 成功 |
-| 新增 `F9560DZH5`（43499，共用 DZF2 载荷） | 10 个独立 install 成功 + issue #36 两次手动成功 |
-| 新增 `F956NEZIH`（43499，共用 S928B EZIF 载荷） | 6 个独立 install 成功 |
-| 新增 `W9025DZH5`（43499，共用 DZF2 载荷） | 3 个独立 install 成功 |
-| `W9025DZG3` 转 `tested = true` | 4 个独立 install 全成功 |
-| 未转：`S9280DZJ3` | 只有手动 staging 验证，App 内暂无运行日志 |
+| Added `S928BEZJ1` (98260 + 3.2.5) | 22 independent installs succeeded; prevents EZJ1 users from mistakenly using the 43499 EZIF entry (3.6%) |
+| Added `S9280EZJ1` (98260 + 3.2.5) | 4 independent installs succeeded |
+| Added `F9560DZH5` (43499, shares DZF2 payload) | 10 independent installs succeeded + two manual successes in issue #36 |
+| Added `F956NEZIH` (43499, shares S928B EZIF payload) | 6 independent installs succeeded |
+| Added `W9025DZH5` (43499, shares DZF2 payload) | 3 independent installs succeeded |
+| Promoted `W9025DZG3` to `tested = true` | All 4 independent installs succeeded |
+| Not promoted: `S9280DZJ3` | Only verified through manual staging; no in-app run logs yet |
 
-## 说明与局限
+## Notes and limitations
 
-- 日志里的 `build_tag` 来自设备指纹；个别第三方 ROM / 非三星设备的构建串是垃圾值，已按三星构建格式过滤。
-- 一个构建上的成功可能来自「用户手动选了别的 profile」。本表把这种也算作「该构建可用」，
-  因为它证明了载荷在该内核上能跑；但入口仍应由对应条目提供，避免用户误选 GHOSTLOCK 条目。
-- 整轮成功率天然偏低（GhostLock 一轮多次 attempt、98260 parked 失败需重启），
-  所以阈值按引擎区分，而不是统一卡 60%。
+- The `build_tag` in logs comes from the device fingerprint; malformed build strings from some third-party ROMs / non-Samsung devices were filtered using Samsung build formats.
+- A success on a build may come from a user manually selecting a different profile. This table still counts it as "usable on this build,"
+  because it proves the payload can run on that kernel; however, the corresponding entry should still provide the option to avoid users selecting a GHOSTLOCK entry by mistake.
+- Overall round success rates are naturally low (multiple attempts per GhostLock round; 98260 parked failures require a reboot),
+  so thresholds vary by engine instead of using a uniform 60% cutoff.

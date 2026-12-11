@@ -10,20 +10,24 @@ import okhttp3.Request
 import org.json.JSONObject
 
 /**
- * 载荷在线状态（机型选择页的「已测试」标记与 KSU 版本清单）。
+ * Online payload status ("Tested" badges and the KSU version list on the device-selection page).
  *
- * 数据来自 `rms24_api/payloads.php` —— 服务端读 `payloads.json`，并合并真实运行
- * 日志（`run_logs`）统计出来的成功/失败次数。这么做的收益很直接：
+ * Data comes from `rms24_api/payloads.php`: the server reads `payloads.json` and combines it
+ * with success/failure counts calculated from actual run logs (`run_logs`). The benefits are:
  *
- * 1. **「已测试」不再是烧死在 APK 里的常量**。某个固件实测通过了，改服务端一个
- *    JSON 就能让所有已装 App 立刻显示「已实测」，不必发版；实测出问题也能立刻摘掉。
- * 2. **KSU 版本清单由服务端下发**。哪台机器有哪个版本的驱动（内核 vermagic 必须
- *    对得上），只有服务端知道；App 只负责列出与选择。
- * 3. 拉取失败**绝不影响主流程**：拿不到就沿用 APK 内置的默认值与默认驱动。
+ * 1. **"Tested" is no longer a constant baked into the APK**. When a firmware build is verified,
+ *    one server-side JSON change can immediately mark it "Tested" in every installed app without
+ *    a release; if a problem is found, the status can be removed just as quickly.
+ * 2. **The server provides the KSU version list**. Only the server knows which driver versions
+ *    are available for each device (the kernel vermagic must match); the app only displays and
+ *    selects them.
+ * 3. Fetch failures **never affect the main flow**: if data is unavailable, the app uses the
+ *    defaults and drivers built into the APK.
  *
- * 与公告（[Announcer]）同一条设计红线：服务端只能"建议"。这里下发的一切都只用于
- * 显示与选择，`asset` 必须命中 APK 内真实存在的资产名（[validate] 校验），
- * 否则丢弃——服务端被注入也不能让 App 去加载一个不存在/外来的驱动。
+ * Same design rule as announcements ([Announcer]): the server can only "suggest". Everything
+ * provided here is used only for display and selection. `asset` must match an asset name that
+ * actually exists in the APK (checked by [validate]); otherwise it is discarded. Even if the
+ * server is compromised, the app cannot be made to load a nonexistent or external driver.
  */
 object PayloadStatus {
 
@@ -35,45 +39,50 @@ object PayloadStatus {
     private const val KEY_SCHEMA = "schema"
 
     /**
-     * 缓存契约版本。**改服务端字段时把它 +1**：否则已装 App 会继续用旧缓存，
-     * 新字段（例如 `version` / `devices`）要等 TTL 到期才生效——上线当天就是这种坑。
+     * Cache contract version. **Increment it whenever server fields change**; otherwise,
+     * installed apps keep using the old cache and new fields (e.g. `version` / `devices`) do
+     * not take effect until the TTL expires. This caused an issue on launch day.
      */
     private const val SCHEMA = 3
 
-    /** 缓存有效期：6 小时。过期只影响"是否重新拉取"，不影响可用性。 */
+    /** Cache lifetime: 6 hours. Expiration affects only whether data is fetched again, not availability. */
     const val TTL_MS = 6 * 60 * 60 * 1000L
 
-    /** KSU 驱动的一个可选版本。 */
+    /** An optional KSU driver version. */
     data class KsuOption(
-        /** APK assets 里的资产名（如 `ksud-dzh3-32601`）。 */
+        /** Asset name in the APK assets (e.g. `ksud-dzh3-32601`). */
         val asset: String,
-        /** 展示名（如 `3.3.0`）；选项行会拼成 `KSU: 3.3.0`。 */
+        /** Display name (e.g. `3.3.0`); the option row renders as `KSU: 3.3.0`. */
         val label: String,
-        /** `stable` / `candidate` / `legacy`，仅用于展示与排序。 */
+        /** `stable` / `candidate` / `legacy`, used only for display and sorting. */
         val state: String,
         /**
-         * 版本号（`3.2.5` / `3.3.0`）。选择是**按版本**记的，不是按资产名——
-         * 同一个版本在不同固件上对应不同资产（国行是 ksud-selected，CZB2 是另一个）。
+         * Version number (`3.2.5` / `3.3.0`). The selection is stored **by version**, not asset
+         * name: the same version can map to different assets on different firmware (the mainland
+         * China variant uses ksud-selected, while CZB2 uses another asset).
          */
         val version: String = "",
         /**
-         * 该版本适用的设备构建码（如 `["*DZH3"]`）；空 = 不限。
+         * Device build IDs supported by this version (e.g. `["*DZH3"]`); empty = unrestricted.
          *
-         * 内核模块的 vermagic 必须与设备内核逐字节一致，3.3.0 目前只有 DZH3 一份，
-         * 所以这个限制由服务端下发而不是写死在 App 里。
+         * A kernel module's vermagic must match the device kernel byte for byte. Only a DZH3
+         * build of 3.3.0 is currently available, so the server supplies this restriction instead
+         * of hardcoding it in the app.
          */
         val devices: List<String> = emptyList(),
         /**
-         * 在线下载地址。非空表示该资产**不在 APK 里**，需按需从远端下载（如未测试资产
-         * 放在 GitHub Release）；为空表示沿用 APK 内置 assets。
+         * Online download URL. Non-empty means the asset **is not in the APK** and must be
+         * downloaded on demand (e.g. an untested asset hosted in a GitHub Release); empty means
+         * use the asset bundled in the APK.
          */
         val url: String = "",
-        /** 下载后的 sha256 校验值（十六进制，小写，无前缀）。空 = 不校验。 */
+        /** SHA-256 checksum after download (lowercase hexadecimal, no prefix). Empty = no verification. */
         val sha256: String = "",
     ) {
         val isStable: Boolean get() = state.equals("stable", ignoreCase = true)
 
-        /** 本机是否适用。构建码未知时一律视为适用（判据不足就不打扰用户）。 */
+        /** Whether this applies to the current device. Unknown build IDs are treated as compatible
+         * (insufficient evidence is not a reason to interrupt the user). */
         fun appliesTo(deviceBuildTag: String): Boolean {
             if (devices.isEmpty()) return true
             val tag = deviceBuildTag.trim().uppercase()
@@ -90,21 +99,21 @@ object PayloadStatus {
         }
     }
 
-    /** 单个固化条目（固件载荷）的在线状态。 */
+    /** Online status for one built-in entry (firmware payload). */
     data class Entry(
-        /** 与 [RootViewModel.FirmwareVersion.name] 对应。 */
+        /** Corresponds to [RootViewModel.FirmwareVersion.name]. */
         val key: String,
-        /** 服务端的「已实测」结论；null = 服务端没表态，沿用 APK 内置值。 */
+        /** Server's "tested on device" status; null = no server status, so use the APK's built-in value. */
         val tested: Boolean?,
-        /** 补充说明（例如"静态审计通过、真机验证中"）。 */
+        /** Additional notes (e.g. "static audit passed; device testing in progress"). */
         val note: String,
-        /** 最近窗口内的成功次数（来自 run_logs）。 */
+        /** Number of successes in the recent window (from run_logs). */
         val ok: Int,
-        /** 最近窗口内的失败次数。 */
+        /** Number of failures in the recent window. */
         val fail: Int,
-        /** 最近一次成功时间（`yyyy-MM-dd`），空串表示没有。 */
+        /** Most recent success date (`yyyy-MM-dd`); empty string means none. */
         val lastOk: String,
-        /** 该固件可用的 KSU 驱动版本，**首个为推荐**。 */
+        /** KSU driver versions available for this firmware; **the first is recommended**. */
         val ksu: List<KsuOption>,
     ) {
         val reports: Int get() = ok + fail
@@ -115,7 +124,7 @@ object PayloadStatus {
     data class Snapshot(
         val entries: Map<String, Entry> = emptyMap(),
         val fetchedAt: Long = 0L,
-        /** true = 当前是本地缓存的结论（可能已过期或根本没拉到过）。 */
+        /** true = this status is from the local cache (which may be stale or may never have been fetched). */
         val fromCache: Boolean = true,
     )
 
@@ -128,17 +137,17 @@ object PayloadStatus {
 
     private val _snapshot = MutableStateFlow(Snapshot())
 
-    /** 当前状态；UI 直接 collect 这个（entries 为空 = 没有在线结论，走内置默认）。 */
+    /** Current status, collected directly by the UI (empty entries = no online status; use built-in defaults). */
     val snapshot: StateFlow<Snapshot> = _snapshot.asStateFlow()
 
     private fun prefs(context: Context) =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     /**
-     * 解析服务端 JSON。
+     * Parse server JSON.
      *
-     * 只接受 `entries.<key>.ksu[].asset` 里形如 `assets/ksud-*` 的资产名，
-     * 其余字段缺失一律用中性默认值——服务端少给字段不等于客户端要崩。
+     * Accept only asset names in `entries.<key>.ksu[].asset` matching `assets/ksud-*`.
+     * Missing fields use neutral defaults; a server omitting fields must not crash the client.
      */
     fun parse(body: String): Map<String, Entry> {
         val json = JSONObject(body)
@@ -155,8 +164,9 @@ object PayloadStatus {
                 for (i in 0 until arr.length()) {
                     val item = arr.optJSONObject(i) ?: continue
                     val asset = item.optString("asset").trim()
-                    // 资产名白名单形状校验：必须是本 App 的 ksud 资产，避免服务端被注入后
-                    // 让客户端去加载任意名字的东西
+                    // Validate the asset name against the expected allowlist shape: it must be
+                    // this app's ksud asset, preventing a compromised server from making the
+                    // client load an arbitrary name.
                     if (!asset.matches(Regex("^ksud-[A-Za-z0-9._-]{1,60}$"))) continue
                     val devices = ArrayList<String>()
                     item.optJSONArray("devices")?.let { arr ->
@@ -188,11 +198,11 @@ object PayloadStatus {
         return out
     }
 
-    /** 读本地缓存（不联网）。 */
+    /** Read the local cache (no network access). */
     fun cached(context: Context): Snapshot {
         val p = prefs(context)
         if (p.getInt(KEY_SCHEMA, 0) != SCHEMA) {
-            // 契约已变：旧缓存里的字段不可信，直接当没有缓存
+            // Contract changed: fields in the old cache are untrusted; treat it as no cache.
             android.util.Log.i(TAG, "cache schema outdated, will refetch")
             return Snapshot()
         }
@@ -205,13 +215,15 @@ object PayloadStatus {
             }
     }
 
-    /** 阻塞拉取并写入缓存；失败抛异常，由 [load] 兜住。 */
+    /** Fetch synchronously and write to the cache; throws on failure, handled by [load]. */
     private fun fetchAndStore(context: Context): Snapshot {
-        // 双保险：load() 已挡了一层，这里再挡一次，避免将来被别处直接调用。
+        // Defense in depth: load() already checks this, but check again in case another caller
+        // invokes this directly in the future.
         if (!BuildOrigin.isOfficial(context)) error("third_party_build")
-        // 带上本机 versionCode：服务端据此过滤「本 App 还没有的资产」。
-        // 没有这个参数时服务端无法分辨客户端新旧，曾因此把 ksud-dzf2-32601
-        // 这类新资产下发给旧版 App，旧版 assets 里没有它 → 推送失败。
+        // Include this app's versionCode so the server can filter assets "not yet available in
+        // this app". Without it, the server cannot distinguish old and new clients; it once sent
+        // a new asset such as ksud-dzf2-32601 to an older app whose assets did not contain it,
+        // causing the upload to fail.
         val vc = runCatching {
             val info = context.packageManager.getPackageInfo(context.packageName, 0)
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P)
@@ -242,24 +254,25 @@ object PayloadStatus {
     }
 
     /**
-     * 先给缓存的结论，再按需刷新。
+     * Publish cached status first, then refresh as needed.
      *
-     * 调用方负责放在 IO 线程；任何异常都吞掉——机型页照常用内置默认值工作。
+     * The caller must run this on an IO thread. Swallow all exceptions so the device page
+     * continues to work with built-in defaults.
      */
     fun load(context: Context, force: Boolean = false): Snapshot {
-        // 非官方构建：完全不使用在线载荷清单，一律走 App 内置值。
+        // Non-official builds do not use the online payload manifest; use only values bundled in the app.
         //
-        // 原因有两层：
-        //  1. 这份清单是按官方内置资产（ksud-*）写的。fork 若自带自制载荷，
-        //     服务端下发的资产名在它包里根本不存在，只会互相打架。
-        //  2. 在线清单里的 tested / KSU 分配是官方机型的实测结论，套到别人
-        //     改过的构建上没有意义。
+        // There are two reasons:
+        //  1. This manifest is written for official built-in assets (ksud-*). A fork may include
+        //     custom payloads, and server-provided asset names may not exist in that package.
+        //  2. The tested status and KSU assignments in the online manifest are verified on
+        //     official devices and do not apply to modified builds.
         //
-        // 顺带也避免 fork 版本继续对官方服务器产生请求。
+        // This also prevents forked builds from continuing to send requests to the official server.
         if (!BuildOrigin.isOfficial(context)) return Snapshot()
 
         val cache = cached(context)
-        // 先发布缓存，UI 立刻有内容可显示
+        // Publish the cache first so the UI has content to show immediately.
         if (cache.entries.isNotEmpty()) _snapshot.value = cache
         val stale = System.currentTimeMillis() - cache.fetchedAt > TTL_MS
         if (!force && cache.entries.isNotEmpty() && !stale) return cache
@@ -271,7 +284,7 @@ object PayloadStatus {
             }
     }
 
-    /** 测试用：清掉缓存。 */
+    /** For testing: clear the cache. */
     fun clear(context: Context) {
         prefs(context).edit().clear().apply()
         _snapshot.value = Snapshot()

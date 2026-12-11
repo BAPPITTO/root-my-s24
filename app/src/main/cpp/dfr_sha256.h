@@ -1,10 +1,10 @@
 /*
- * DirtyFrag 引擎用的 SHA-256 与 HMAC-SHA256。
+ * SHA-256 and HMAC-SHA256 used by the DirtyFrag engine.
  *
- * 为什么自己实现而不链 OpenSSL：NDK 默认不带 libcrypto，而系统里的
- * /system/lib64/libcrypto.so 版本随机型变化、符号也不保证稳定。
- * 我们只需要一个固定用途的 HMAC-SHA256（ESP 的 ICV），
- * 实现标准算法（FIPS 180-4 / RFC 2104）反而更可控、更小。
+ * Why implement this instead of linking OpenSSL: the NDK does not include libcrypto by
+ * default, and the version of /system/lib64/libcrypto.so varies by device and its symbols
+ * are not guaranteed to be stable. We need only HMAC-SHA256 for a fixed purpose (ESP ICV),
+ * so a standard implementation (FIPS 180-4 / RFC 2104) is more controlled and smaller.
  */
 #ifndef DFR_SHA256_H
 #define DFR_SHA256_H
@@ -12,7 +12,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/** HMAC-SHA256：输出恒为 32 字节。 */
+/** HMAC-SHA256: output is always 32 bytes. */
 void dfr_hmac_sha256(const uint8_t *key, size_t key_len,
                      const uint8_t *msg, size_t msg_len,
                      uint8_t out[32]);

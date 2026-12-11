@@ -55,11 +55,12 @@ import cn.nanoturtle.rootmys9280.manager.ui.theme.VectorMono
 import kotlinx.coroutines.launch
 
 /**
- * 问题反馈。
+ * Send feedback.
  *
- * 设计要点：**把关键点选项化**。用户描述问题时很难说清「哪个固件、哪一步失败、什么授权方式」，
- * 这些恰恰是定位所需；所以问题类型做成单选，环境信息自动采集并原样展示（用户能看到自己提交了什么），
- * 日志默认附带但可取消。
+ * Design: **make key details selectable**. Users may have trouble describing which firmware,
+ * which step failed, and which authorization method they used, even though these details are
+ * essential for diagnosis. Make the issue type a radio choice, automatically collect and show
+ * environment details as submitted, and attach logs by default with an option to remove them.
  */
 @Composable
 fun FeedbackScreen(onNavigateBack: () -> Unit) {
@@ -70,7 +71,7 @@ fun FeedbackScreen(onNavigateBack: () -> Unit) {
 
     var kind by remember { mutableStateOf<RootViewModel.FeedbackKind?>(null) }
     var note by remember { mutableStateOf("") }
-    // 默认勾选，但若用户在引导里选过「不提供」，就不再默认帮他勾上
+    // Checked by default, unless the user chose "Do not share" during onboarding.
     var attachLog by remember {
         mutableStateOf(OnboardingPrefs.logSharing(context) != LogSharing.NEVER)
     }
@@ -114,7 +115,7 @@ fun FeedbackScreen(onNavigateBack: () -> Unit) {
                 )
             }
 
-            // 1) 问题类型：单选，覆盖实际收到的问题
+            // 1) Issue type: radio choices covering the problems actually reported.
             item { FeedbackSectionLabel(stringResource(R.string.feedback_kind_label)) }
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -146,7 +147,7 @@ fun FeedbackScreen(onNavigateBack: () -> Unit) {
                 }
             }
 
-            // 2) 补充说明：可留空，结构化信息已经够定位
+            // 2) Additional notes: optional; the structured details are usually enough to diagnose.
             item { FeedbackSectionLabel(stringResource(R.string.feedback_note_label)) }
             item {
                 OutlinedTextField(
@@ -159,7 +160,8 @@ fun FeedbackScreen(onNavigateBack: () -> Unit) {
                 )
             }
 
-            // 3) 自动采集的环境信息：原样展示，用户知道提交了什么
+            // 3) Automatically collected environment details: shown as submitted so the user
+            // knows what is being sent.
             item { FeedbackSectionLabel(stringResource(R.string.feedback_info_label)) }
             item {
                 Surface(
@@ -183,7 +185,7 @@ fun FeedbackScreen(onNavigateBack: () -> Unit) {
                 }
             }
 
-            // 4) 是否附带日志
+            // 4) Whether to attach logs.
             item {
                 Spacer(Modifier.height(12.dp))
                 Surface(
@@ -215,7 +217,7 @@ fun FeedbackScreen(onNavigateBack: () -> Unit) {
                 }
             }
 
-            // 5) 提交 + 就地结果
+            // 5) Submit + show the result inline.
             item {
                 Spacer(Modifier.height(16.dp))
                 Button(
@@ -247,7 +249,7 @@ fun FeedbackScreen(onNavigateBack: () -> Unit) {
                     )
                 }
             }
-            // 提交成功后：提示用户可在「我的反馈」里查看开发者回复
+            // After submission, tell the user they can view the developer's reply under "My feedback".
             if (lastToken != null) {
                 item {
                     Text(
@@ -260,7 +262,7 @@ fun FeedbackScreen(onNavigateBack: () -> Unit) {
                 }
             }
 
-            // 6) 我的反馈：凭本地保存的凭据查开发者回复
+            // 6) My feedback: check for developer replies using locally saved credentials.
             if (savedTokens.isNotEmpty()) {
                 item { FeedbackSectionLabel(stringResource(R.string.feedback_mine_label)) }
                 items(savedTokens) { token ->
@@ -272,14 +274,17 @@ fun FeedbackScreen(onNavigateBack: () -> Unit) {
 }
 
 /**
- * 单条反馈卡：进入页面即自动拉取一次，展示「问题类型 / 提交时间 / 回复状态」。
+ * Individual feedback card: fetch automatically on entering the page and show
+ * "issue type / submission time / reply status".
  *
- * 早先版本要用户逐条点「展开」才发请求，且只显示 token 前 8 位、拿不到类型与时间，
- * 多条反馈时根本分不清哪张是哪条；再加上主线程发起网络请求被静默吞掉，
- * 实际效果就是「永远没有回复」。这里一并修掉：
- *  - 自动查询（[LaunchedEffect]），不必手点；
- *  - 四态区分（已回复 / 待回复 / 记录不存在 / 查询失败），失败可重试；
- *  - 展示服务端本就返回、此前被丢弃的 kind / note / received_at / replied_at。
+ * Previously, users had to tap "Expand" on each card to fetch it, and only the first 8 token
+ * characters were shown; the issue type and time were unavailable, making multiple cards
+ * indistinguishable. Network requests on the main thread were also silently swallowed, so users
+ * effectively "never received a reply." Fixes:
+ *  - automatic lookup ([LaunchedEffect]), no manual tap required;
+ *  - distinguish four states (replied / pending / record not found / lookup failed), with retry
+ *    on failure;
+ *  - display kind / note / received_at / replied_at already returned by the server but previously discarded.
  */
 @Composable
 private fun FeedbackReplyCard(token: String, vm: RootViewModel) {
@@ -399,7 +404,7 @@ private fun FeedbackReplyCard(token: String, vm: RootViewModel) {
     }
 }
 
-/** 服务端返回的 kind 字符串 → 本地化文案；未知值原样显示（不丢信息）。 */
+/** Map the server's kind string to localized text; show unknown values as-is (do not lose information). */
 @Composable
 private fun feedbackKindLabel(kind: String): String {
     val id =
@@ -414,7 +419,7 @@ private fun feedbackKindLabel(kind: String): String {
     return if (id != 0) stringResource(id) else kind
 }
 
-/** 分段小标题。 */
+/** Section subtitle. */
 @Composable
 private fun FeedbackSectionLabel(title: String) {
     Text(
@@ -426,7 +431,7 @@ private fun FeedbackSectionLabel(title: String) {
     )
 }
 
-/** 问题类型 → 文案资源。 */
+/** Issue type -> string resource. */
 private fun kindLabel(kind: RootViewModel.FeedbackKind): Int =
     when (kind) {
         RootViewModel.FeedbackKind.NEVER_ROOT -> R.string.feedback_kind_never_root

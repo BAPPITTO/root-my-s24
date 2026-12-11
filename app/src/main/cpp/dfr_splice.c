@@ -1,5 +1,5 @@
 /*
- * splice/vmsplice 组装并发送 ESP-in-UDP 报文。见 dfr_splice.h 的说明。
+ * Assemble and send ESP-in-UDP packets with splice/vmsplice. See dfr_splice.h for details.
  */
 #include "dfr_splice.h"
 
@@ -16,7 +16,7 @@
 
 #define ESP_HDR_LEN 8   /* SPI + Seq */
 #define ESP_IV_LEN 16
-#define ESP_BLOCK 16    /* 一个 AES 块，也是本实现改写的粒度 */
+#define ESP_BLOCK 16    /* One AES block and the rewrite granularity used here. */
 
 static void put_be32(uint8_t *p, uint32_t v) {
     p[0] = (uint8_t)(v >> 24);
@@ -26,7 +26,7 @@ static void put_be32(uint8_t *p, uint32_t v) {
 }
 
 /*
- * 反推 IV，使内核解密结果等于 desired。
+ * Derive the IV so the kernel's decrypted result equals desired.
  *     plaintext = AES_DEC(key, C_old) XOR IV   （ESP/CBC）
  *     => IV = AES_DEC(key, C_old) XOR desired
  */
@@ -47,24 +47,24 @@ int dfr_write_block16(int udp_fd, int file_fd, off_t offset,
                       const uint8_t desired[16]) {
     if (icv_len < 0 || icv_len > 32) return -EINVAL;
 
-    /* 1) 读目标块当前内容：它既是「密文」，也是算 ICV 的输入。 */
+    /* 1) Read the current target block: it is both the "ciphertext" and input for the ICV. */
     uint8_t old_content[ESP_BLOCK];
     ssize_t got = pread(file_fd, old_content, sizeof(old_content), offset);
     if (got != (ssize_t)sizeof(old_content)) return -EIO;
 
-    /* 2) 反推 IV。 */
+    /* 2) Derive the IV. */
     uint8_t iv[ESP_IV_LEN];
     compute_iv(aes_key, old_content, desired, iv);
 
-    /* 3) ESP 头：SPI + Seq + IV。 */
+    /* 3) ESP header: SPI + Seq + IV. */
     uint8_t hdr[ESP_HDR_LEN + ESP_IV_LEN];
     put_be32(hdr, spi);
     put_be32(hdr + 4, seq);
     memcpy(hdr + ESP_HDR_LEN, iv, ESP_IV_LEN);
 
-    /* 4) ICV = HMAC-SHA256(认证密钥, ESP头(8) || IV(16) || 密文(16)) 截断。
-     *    注意 HMAC 输入恒为 40 字节，与 authsize 无关 —— authsize 只决定
-     *    随包附加多少字节（见 calibrate）。 */
+    /* 4) Truncated ICV = HMAC-SHA256(authentication key, ESP header (8) || IV (16) || ciphertext (16)).
+     *    The HMAC input is always 40 bytes, regardless of authsize. authsize only determines
+     *    how many bytes are appended to the packet (see calibrate). */
     uint8_t hmac_msg[40];
     memcpy(hmac_msg, hdr, ESP_HDR_LEN);
     memcpy(hmac_msg + ESP_HDR_LEN, iv, ESP_IV_LEN);
@@ -72,7 +72,8 @@ int dfr_write_block16(int udp_fd, int file_fd, off_t offset,
     uint8_t mac[32];
     dfr_hmac_sha256(auth_key, auth_key_len, hmac_msg, sizeof(hmac_msg), mac);
 
-    /* 5) 用 pipe 把三段拼起来；密文段必须是 splice（保留页缓存引用）。 */
+    /* 5) Join the three segments with a pipe; the ciphertext segment must use splice
+     *    (preserving the page-cache reference). */
     int pfd[2];
     if (pipe(pfd) < 0) return -errno;
 
@@ -86,7 +87,7 @@ int dfr_write_block16(int udp_fd, int file_fd, off_t offset,
     }
 
     {
-        off64_t off = (off64_t)offset; /* bionic 的 splice 原型取 off64_t */
+        off64_t off = (off64_t)offset; /* bionic's splice prototype takes off64_t. */
         if (splice(file_fd, &off, pfd[1], NULL, ESP_BLOCK, SPLICE_F_MOVE) != ESP_BLOCK) {
             rc = -EIO;
             goto out;
@@ -101,7 +102,8 @@ int dfr_write_block16(int udp_fd, int file_fd, off_t offset,
         }
     }
 
-    /* 6) pipe → UDP。一次 splice 发完整报文，内核据此构造 skb 的 frag 列表。 */
+    /* 6) Pipe -> UDP. A single splice sends the complete packet, letting the kernel
+     *    construct the skb's fragment list. */
     {
         ssize_t s = splice(pfd[0], NULL, udp_fd, NULL, (size_t)total, 0);
         if (s != total) rc = -EIO;

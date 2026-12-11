@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="language_title">言語</string>
-    <string name="language_system">システムの設定に従う</string>
-    <string name="language_system_summary">デバイスで設定されている言語に従います</string>
-    <string name="language_help">Vector の翻訳に参加</string>
-    <string name="language_help_short">翻訳</string>
+    <string name="language_title">Language</string>
+    <string name="language_system">System default</string>
+    <string name="language_system_summary">Follow the language your phone is set to</string>
+    <string name="language_help">Help translate</string>
+    <string name="language_help_short">Translate</string>
 </resources>
