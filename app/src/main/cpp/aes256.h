@@ -1,12 +1,12 @@
 /*
- * 单块 AES-256-ECB 解密（FIPS 197）。
+ * Single-block AES-256-ECB decryption (FIPS 197).
  *
- * 只用于一件事：DirtyFrag 要构造一个 IV，使内核解密后的明文正好等于我们
- * 想写进文件的内容。ESP 的 CBC 解密是
+ * This has one purpose: DirtyFrag constructs an IV so that the plaintext decrypted by the
+ * kernel is exactly the content we want to write to the file. ESP CBC decryption is
  *     plaintext = AES_DEC(key, C_old) XOR IV
- * 其中 C_old 是目标页当前的 16 字节，所以
+ * where C_old is the current 16-byte content of the target page, so
  *     IV = AES_DEC(key, C_old) XOR C_new
- * 因此只需要「单块解密」，不需要加密方向，也不需要 CBC 链。
+ * Therefore, only single-block decryption is needed; neither encryption nor CBC chaining is required.
  */
 #ifndef DFR_AES256_H
 #define DFR_AES256_H

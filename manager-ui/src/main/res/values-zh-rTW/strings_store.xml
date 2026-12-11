@@ -8,89 +8,89 @@
 -->
 <resources>
     <!-- The list -->
-    <string name="store_search_hint">搜尋模組儲存庫</string>
-    <string name="store_filter">排序與篩選</string>
-    <string name="store_sort_recent">最近更新</string>
-    <string name="store_sort_name">名稱</string>
-    <string name="store_sort_stars">星號最多</string>
-    <string name="store_updates_first">可更新的優先</string>
-    <string name="store_channel_stable">僅正式版</string>
-    <string name="store_channel_prerelease">包含預先發行版</string>
+    <string name="store_search_hint">Search the repository</string>
+    <string name="store_filter">Sort and filter</string>
+    <string name="store_sort_recent">Recently updated</string>
+    <string name="store_sort_name">Name</string>
+    <string name="store_sort_stars">Most starred</string>
+    <string name="store_updates_first">Updates first</string>
+    <string name="store_channel_stable">Stable releases only</string>
+    <string name="store_channel_prerelease">Include prereleases</string>
     <!-- Header. Example: "809 modules · 3 updates" -->
     <plurals name="store_module_count">
-        <item quantity="other">%1$d 個模組</item>
+        <item quantity="other">%1$d modules</item>
     </plurals>
     <plurals name="store_update_count">
-        <item quantity="other">%1$d 個可更新</item>
+        <item quantity="other">%1$d updates</item>
     </plurals>
-    <string name="store_all_current">已安裝的都是最新版</string>
+    <string name="store_all_current">everything you have is current</string>
     <!-- Rows -->
-    <string name="store_badge_update">可更新至 %1$s</string>
-    <string name="store_badge_reinstall">重新安裝 %1$s</string>
-    <string name="store_badge_installed">已安裝</string>
-    <string name="store_badge_prerelease">預先發行</string>
+    <string name="store_badge_update">Update to %1$s</string>
+    <string name="store_badge_reinstall">Reinstall %1$s</string>
+    <string name="store_badge_installed">Installed</string>
+    <string name="store_badge_prerelease">Prerelease</string>
     <!-- Example: "Updated 23 Jul 2026" -->
-    <string name="store_updated_on">更新於 %1$s</string>
+    <string name="store_updated_on">Updated %1$s</string>
     <!-- Empty states, which must never render identically -->
-    <string name="store_unreachable">無法連線模組儲存庫，此裝置上也尚未儲存任何內容。</string>
-    <string name="store_no_match">沒有符合該搜尋條件的模組。</string>
-    <string name="store_empty">儲存庫沒有回傳任何模組。</string>
+    <string name="store_unreachable">Could not reach the module repository, and nothing is saved on this device yet.</string>
+    <string name="store_no_match">No module matches that search.</string>
+    <string name="store_empty">The repository returned no modules.</string>
     <!-- Detail tabs -->
-    <string name="store_tab_readme">說明</string>
-    <string name="store_tab_releases">版本</string>
-    <string name="store_tab_information">資訊</string>
+    <string name="store_tab_readme">Readme</string>
+    <string name="store_tab_releases">Releases</string>
+    <string name="store_tab_information">Information</string>
     <!-- Detail -->
-    <string name="store_readme_missing">此模組未提供說明文件。</string>
-    <string name="store_detail_partial">正在顯示模組列表已知的內容。說明文件與較舊的版本需要連線才能取得。</string>
-    <string name="store_releases_none">此模組未在該管道發行過版本。</string>
-    <string name="store_release_notes">版本說明</string>
-    <string name="store_open_release">在 GitHub 開啟</string>
-    <string name="store_open_module">開啟模組頁面</string>
+    <string name="store_readme_missing">This module ships no readme.</string>
+    <string name="store_detail_partial">Showing what the module list already knew. The readme and the older releases need a connection.</string>
+    <string name="store_releases_none">This module has published no releases on this channel.</string>
+    <string name="store_release_notes">Release notes</string>
+    <string name="store_open_release">Open on GitHub</string>
+    <string name="store_open_module">Open the module page</string>
     <!-- Install -->
-    <string name="store_install">安裝</string>
-    <string name="store_reinstall">重新安裝</string>
-    <string name="store_choose_asset">選擇要安裝的檔案</string>
+    <string name="store_install">Install</string>
+    <string name="store_reinstall">Reinstall</string>
+    <string name="store_choose_asset">Choose a file to install</string>
     <plurals name="store_asset_downloads">
-        <item quantity="other">%1$d 次下載</item>
+        <item quantity="other">%1$d downloads</item>
     </plurals>
     <!-- The confirmation. Parasitically this is the ONLY consent gate: the manager runs inside
          com.android.shell, which holds INSTALL_PACKAGES, so the system never asks. It therefore
          has to name the module, the version, the file and its size before anything is fetched. -->
-    <string name="store_confirm_title">安裝 %1$s？</string>
-    <string name="store_confirm_body">將從模組儲存庫下載 %1$s（%2$s），並以 %3$s 的身分安裝。</string>
-    <string name="store_confirm_trust">模組會在它所掛鉤的應用程式中以框架的權限執行。請只安裝你信任其作者的模組。</string>
-    <string name="store_confirm_silent">Vector 會自行完成安裝，系統不會再詢問。</string>
+    <string name="store_confirm_title">Install %1$s?</string>
+    <string name="store_confirm_body">%1$s (%2$s) will be downloaded from the module repository and installed as %3$s.</string>
+    <string name="store_confirm_trust">A module runs with the framework\'s privileges inside the apps it hooks. Install one only if you trust its author.</string>
+    <string name="store_confirm_silent">Vector installs this itself and the system will not ask again.</string>
     <!-- Progress. Example: "Downloading 1.2 MB of 3.4 MB" -->
-    <string name="store_downloading">正在下載 %1$s / %2$s</string>
-    <string name="store_installing">正在安裝…</string>
-    <string name="store_confirming">正在等待系統提示…</string>
-    <string name="store_install_failed">無法安裝 %1$s</string>
-    <string name="store_install_failed_reason">無法安裝 %1$s：%2$s</string>
-    <string name="store_cancel">取消</string>
+    <string name="store_downloading">Downloading %1$s of %2$s</string>
+    <string name="store_installing">Installing…</string>
+    <string name="store_confirming">Waiting for the system prompt…</string>
+    <string name="store_install_failed">Could not install %1$s</string>
+    <string name="store_install_failed_reason">Could not install %1$s: %2$s</string>
+    <string name="store_cancel">Cancel</string>
     <!-- Information tab -->
-    <string name="store_info_summary">簡介</string>
-    <string name="store_info_scope">掛鉤對象</string>
-    <string name="store_info_scope_installed">掛鉤對象（依已安裝的副本）</string>
-    <string name="store_info_scope_undeclared">未宣告。此模組沒有說明它會掛鉤哪些應用程式。</string>
-    <string name="store_info_homepage">首頁</string>
-    <string name="store_info_source">原始碼</string>
-    <string name="store_info_collaborators">維護者</string>
-    <string name="store_info_stars">星號</string>
-    <string name="store_info_updated">最近發行</string>
-    <string name="store_info_created">首次發行</string>
-    <string name="store_release_notes_hide">收合版本說明</string>
-    <string name="store_installed_first">已安裝的優先</string>
-    <string name="store_group_sort">排序</string>
-    <string name="store_group_priority">優先</string>
-    <string name="store_group_channel">通道</string>
+    <string name="store_info_summary">Summary</string>
+    <string name="store_info_scope">Hooks</string>
+    <string name="store_info_scope_installed">Hooks, as the installed copy declares</string>
+    <string name="store_info_scope_undeclared">Not declared. This module does not say which apps it hooks.</string>
+    <string name="store_info_homepage">Homepage</string>
+    <string name="store_info_source">Source code</string>
+    <string name="store_info_collaborators">Maintainers</string>
+    <string name="store_info_stars">Stars</string>
+    <string name="store_info_updated">Last release</string>
+    <string name="store_info_created">First published</string>
+    <string name="store_release_notes_hide">Hide the notes</string>
+    <string name="store_installed_first">Installed first</string>
+    <string name="store_group_sort">Sort</string>
+    <string name="store_group_priority">Priority</string>
+    <string name="store_group_channel">Channel</string>
 
     <!-- Moved from strings.xml: nav label + store options -->
-    <string name="nav_store">儲存庫</string>
-    <string name="store_mute_updates">忽略此模組的更新</string>
-    <string name="store_mute_updates_summary">在此處與模組列表中都不再計為過期</string>
-    <string name="store_options">選項</string>
+    <string name="nav_store">Store</string>
+    <string name="store_mute_updates">Ignore updates for this module</string>
+    <string name="store_mute_updates_summary">It stops counting as out of date, here and on the modules list</string>
+    <string name="store_options">Options</string>
 
     <!-- Moved from manager strings.xml: shared Details screen -->
-    <string name="back">返回</string>
-    <string name="retry">重試</string>
+    <string name="back">Back</string>
+    <string name="retry">Retry</string>
 </resources>

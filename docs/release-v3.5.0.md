@@ -1,86 +1,86 @@
-## 本版主题：KernelSU 3.3.0 适配完成
+## Release focus: KernelSU 3.3.0 adaptation complete
 
-S24 Ultra 国行（DZH3 线）正式加入 **KernelSU 3.3.0（versionCode 32601）** 支持，
-并修复了导致管理器显示「未安装」的签名哈希问题。
+Official support for **KernelSU 3.3.0 (versionCode 32601)** is added for the mainland China S24 Ultra (DZH3 line),
+and the signing-hash issue that caused the manager to show "Not installed" has been fixed.
 
-真机验证（SM-S9280 / S9280ZCS6DZH3 / Android 16）：
+Verified on a real device (SM-S9280 / S9280ZCS6DZH3 / Android 16):
 
 ```
 LKM
-工作中 [越狱模式]
-版本：32601-2
-管理器版本 v3.3.0 (32601-2)
-SELinux 状态 强制执行        ← selinux_hide 生效
+Working [Jailbreak mode]
+Version: 32601-2
+Manager version v3.3.0 (32601-2)
+SELinux status Enforcing        ← selinux_hide active
 /proc/modules: kernelsu 221184 1 - Live
 ```
 
 ---
 
-## 一、KernelSU 3.3.0（32601）适配
+## 1. KernelSU 3.3.0 (32601) adaptation
 
-- **新增 3.3.0 驱动支持**：内核模块按 DZH3 内核（`6.1.145-android14-11-3254743-abS9280ZCS6DZH3`）
-  编译，vermagic 逐字节对齐，导入符号 0 缺失、CRC 0 不匹配。
-- **关键修复：模块的 Manager 签名哈希**　编译模块时误把 `KSU_EXPECTED_HASH` /
-  `KSU_EXPECTED_SIZE` 覆盖成自签证书（`12daafaa…` / `0x318`），于是内核只认自签管理器；
-  而实际安装的是官方 KernelSU 管理器（`c371061b…`），`Natives.is_manager` 恒为 `false`，
-  管理器首页显示「未安装 + 越狱」。
-  现已去掉覆盖、回到 Kbuild 默认值（本来就是官方管理器证书哈希 `c371061b19d8c7d7…` / `0x33b`）。
-- **selinux_hide 生效**：管理器「SELinux 状态」显示**强制执行**。
-  这是 3.3.0 独有的能力（3.2.5 做不到），也是本版适配的核心动机。
-- 配套：管理器请使用**官方 v3.3.0**（versionCode 32601）。
+- **Added 3.3.0 driver support**: the kernel module is compiled for the DZH3 kernel (`6.1.145-android14-11-3254743-abS9280ZCS6DZH3`),
+  with byte-for-byte vermagic alignment, no missing imported symbols, and no CRC mismatches.
+- **Critical fix: module Manager signing hash**: when compiling the module, `KSU_EXPECTED_HASH` /
+  `KSU_EXPECTED_SIZE` were mistakenly overridden with the self-signed certificate (`12daafaa…` / `0x318`), so the kernel recognized only a self-signed manager;
+  the installed app was the official KernelSU manager (`c371061b…`), causing `Natives.is_manager` to always be `false`,
+  and the manager home page to show "Not installed + Jailbreak."
+  The override has been removed and the Kbuild defaults restored (which already contain the official manager certificate hash, `c371061b19d8c7d7…` / `0x33b`).
+- **`selinux_hide` works**: the manager's "SELinux status" shows **Enforcing**.
+  This capability is unique to 3.3.0 (unavailable in 3.2.5) and was the main motivation for this adaptation.
+- Companion manager: use the **official v3.3.0** (versionCode 32601).
 
-## 二、KernelSU 驱动版本选择
+## 2. KernelSU driver-version selection
 
-- 机型页新增**「KernelSU 驱动版本」独立选项卡**（此前混在筛选芯片里、又在每张卡片重复显示，
-  容易看晕），当前提供 `3.2.5` 与 `3.3.0` 两个选项。
-- 版本清单**由服务端在线下发**，第一项即默认值（DZH3 线现已默认 3.3.0）。
-- 版本按机型/固件生效（服务端 `devices` 字段），不适用的固件自动回退自身默认驱动并在
-  选项卡下方提示。
+- Added a separate **"KernelSU driver version" selector** to the model page (previously mixed into the chip filter and repeated on every card,
+  making it confusing); it currently offers `3.2.5` and `3.3.0`.
+- The version list is **delivered online by the server**, with the first entry as the default (DZH3 now defaults to 3.3.0).
+- Versions apply by device model / firmware (server `devices` field); unsupported firmware automatically falls back to its own default driver, with a note shown
+  under the selector.
 
-## 三、机型页信息在线化
+## 3. Online model-page information
 
-- **「已实测」标记改为在线获取**（新增 `PayloadStatus.kt`）：不再写死在 App 里，
-  由服务端 `payloads.php` 下发；带缓存 schema 版本、6 小时 TTL、资产名白名单校验，
-  远端可随时把某机型标为已实测。
-- 「全部」筛选项下可看到所有可用驱动版本。
+- **"Tested" status is now fetched online** (new `PayloadStatus.kt`) instead of hardcoded in the app;
+  it is delivered by server `payloads.php`, with a cached schema version, 6-hour TTL, and asset-name allowlist validation.
+  The server can mark a device model as tested at any time.
+- All available driver versions are visible under the "All" filter.
 
-## 四、启动加速
+## 4. Faster startup
 
-- **Splash 从约 3.3 秒降到约 0.4 秒**。原因：原先串行等待 binder（最多 2500ms）后又固定
-  `delay(800)`；现改为并行协程 + 窗口化等待（独立进程 400ms 窗口 / 寄生进程 1200ms 窗口）。
+- **Splash time reduced from about 3.3 seconds to about 0.4 seconds**. Previously it waited serially for binder (up to 2500ms), followed by a fixed
+  `delay(800)`; it now uses parallel coroutines and windowed waits (400ms window for a standalone process / 1200ms for a parasitic process).
 
-## 五、诊断能力（新增）
+## 5. Diagnostic features (new)
 
-- **设置项「上传完整 raw 日志」**：`late-load` 输出不再被 `takeLast(300)` 截断 ——
-  `loaded successfully` 与 `already loaded, skip` 这个关键分叉点此前正好被裁掉，导致
-  日志里看不出到底加载了没有。
-- **late-load 后自动抓内核 dmesg 判定段**，便于定位 `finit_module` 究竟被
-  vermagic / 签名 / KDP 哪一道拦下。
-- 管理器状态提示改为**动态**：报实际安装的管理器版本，不再写死 "v3.2.5 / 32525"。
+- **"Upload full raw logs" setting**: `late-load` output is no longer truncated by `takeLast(300)` —
+  the key distinction between `loaded successfully` and `already loaded, skip` was previously cut off, making it impossible to tell from the
+  log whether loading succeeded.
+- **Automatically capture the relevant kernel dmesg section after late-load**, to help identify whether `finit_module` was blocked by
+  vermagic, the signature, or KDP.
+- Manager status is now **dynamic**: reports the actually installed manager version instead of hardcoding "v3.2.5 / 32525".
 
-## 六、服务端
+## 6. Server
 
-- `payloads.json` + `payloads.php`：载荷、驱动版本、已实测状态的**远程控制面**，
-  并汇总运行日志的成功率统计（仅计实际尝试过的运行）。
-- `forum.php` + `forum_db.php`：讨论区与用户系统（含管理端用户管理）。
+- `payloads.json` + `payloads.php`: a **remote control plane** for payloads, driver versions, and tested status,
+  and aggregates run-log success-rate statistics (only runs that were actually attempted are counted).
+- `forum.php` + `forum_db.php`: discussion forum and user system (including admin-side user management).
 
-## 七、文档
+## 7. Documentation
 
-- `docs/forum-and-admin.md`（论坛与管理端说明）
-- `docs/release-v3.4.0.md`（上一版发布记录）
-- 踩坑记录（研究仓库）：`KSU模块Manager签名哈希-不要改.md` —— 完整记录本次事故的根因、
-  铁证比对表、验证方法，以及**排查顺序**（先看 `is_manager`，再看模块是否真加载）。
+- `docs/forum-and-admin.md` (forum and admin documentation)
+- `docs/release-v3.4.0.md` (previous release notes)
+- Pitfall report (research repository): <code>KSU&#x6A21;&#x5757;Manager&#x7B7E;&#x540D;&#x54C8;&#x5E0C;-&#x4E0D;&#x8981;&#x6539;.md</code> — a full record of this incident's root cause,
+  evidence comparison table, verification method, and **troubleshooting order** (check `is_manager` first, then whether the module actually loaded).
 
 ---
 
-## 系统要求
+## System requirements
 
-- 机型：Samsung Galaxy S24 Ultra 国行（SM-S9280 / e3q）
-- 固件：S9280ZCS6DZH3（Android 16）
-- 授权：Shizuku 或无线调试直连
-- 管理器：官方 KernelSU v3.3.0（32601）
+- Device model: mainland China Samsung Galaxy S24 Ultra (SM-S9280 / e3q)
+- Firmware: S9280ZCS6DZH3 (Android 16)
+- Authorization: Shizuku or direct Wireless debugging
+- Manager: official KernelSU v3.3.0 (32601)
 
-## 产物校验
+## Artifact verification
 
-- `assets/ksud-dzh3-32601` sha256 前 16 位：`c437635dd218a6b5`
-- 内嵌内核模块 404840 B，烙官方哈希 `c371061b…`（自签哈希 0 处）
+- First 16 characters of `assets/ksud-dzh3-32601` sha256: `c437635dd218a6b5`
+- Embedded kernel module is 404840 B and has the official hash `c371061b…` (no self-signed hash matches)

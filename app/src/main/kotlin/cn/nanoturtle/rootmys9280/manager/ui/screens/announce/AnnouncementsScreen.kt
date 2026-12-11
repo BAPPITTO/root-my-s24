@@ -39,10 +39,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * 公告列表页：主页只放最靠前的两条 + 「查看全部」入口，点进来在这里看全部。
+ * Announcement list page: the home page shows only the first two plus a "View all" entry;
+ * open this page to see every announcement.
  *
- * 数据与安全约束都来自 [Announcer]（链接只放行 http/https、动作走白名单、
- * 拉取失败当无公告处理）。
+ * Data and security constraints are handled by [Announcer] (only http/https links are allowed,
+ * actions use an allowlist, and fetch failures are treated as no announcements).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -52,8 +53,9 @@ fun AnnouncementsScreen(onNavigateBack: () -> Unit) {
     var loading by remember { mutableStateOf(true) }
     val scope = rememberCoroutineScope()
 
-    // 列表页显示**全部**公告（含已在主页关闭的），它是"归档"而不是"未读列表" ——
-    // 这样任何一条公告都不会因为误触关闭而彻底消失。
+    // Show **all** announcements on this page, including ones dismissed on the home page.
+    // This is an archive, not an unread list, so no announcement disappears permanently after
+    // an accidental dismissal.
     LaunchedEffect(Unit) {
         items = withContext(Dispatchers.IO) { Announcer.feed(context).all }
         loading = false
@@ -64,8 +66,8 @@ fun AnnouncementsScreen(onNavigateBack: () -> Unit) {
             CenterAlignedTopAppBar(
                 title = { Text(stringResource(R.string.announce_screen_title)) },
                 actions = {
-                    // 恢复入口：主页的叉叉会把公告逐条关掉，但服务端并不知道，
-                    // 所以必须留一条"让它们回来"的路（清本地已关闭记录即可）
+                    // Restore entry: dismissing announcements one by one on the home page is
+                    // local only, so provide a way to restore them (clear local dismissal records).
                     TextButton(
                         onClick = {
                             Announcer.clearDismissed(context)
@@ -114,8 +116,9 @@ fun AnnouncementsScreen(onNavigateBack: () -> Unit) {
                 else -> AnnouncerCard(
                     items = items,
                     maxVisible = items.size,
-                    onOpenItem = { /* 已在详情页 */ },
-                    // 详情页是"归档"：不提供关闭，否则关掉后本页反而看不到
+                    onOpenItem = { /* Already on the detail page. */ },
+                    // The detail page is an archive: do not offer dismissal, or dismissed items
+                    // would disappear from this page.
                     onDismiss = null,
                     onOpenLink = { url ->
                         runCatching {
@@ -127,8 +130,9 @@ fun AnnouncementsScreen(onNavigateBack: () -> Unit) {
                             )
                         }
                     },
-                    // 详情页里动作只保留可执行的（未知动作由白名单挡掉）
-                    onAction = { /* no-op：本页不消费动作 */ },
+                    // Only executable actions are kept on the detail page (the allowlist blocks
+                    // unknown actions).
+                    onAction = { /* No-op: actions are not consumed on this page. */ },
                 )
             }
             Spacer(Modifier.height(24.dp))

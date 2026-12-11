@@ -1,58 +1,57 @@
 # v3.6.2
 
-这一版围绕 98260 引擎的稳定性：把"软重启会硬重启"这条坑填掉，并把"一次开机一次尝试"做成硬规则。
+This release focuses on stabilizing the 98260 engine: it fixes the issue where a soft reboot caused a hard reboot and enforces the rule of one attempt per boot.
 
-## 0x00 安全拆除（safe unlink）
+## 0x00 Safe unlink
 
-98260 成功后会 parked，进程手里拿着 victim 的 stale `timerqueue_node`。之前只要发生软重启
-（parked 进程被 system 杀掉），init 接手 reap zombie，`cleanup_posix_cputimers()` 走到
-已释放页上的节点，内核直接 panic → 你看到的"硬重启"。
+After a successful 98260 run, the process is parked while holding the victim's stale `timerqueue_node`. Previously, if a soft reboot occurred
+(the system killed the parked process), init reaped the zombie, and `cleanup_posix_cputimers()` accessed a node on an already freed page,
+causing a kernel panic → the "hard reboot" users saw.
 
-现在 parked 之前会：
-1. 记录每个 held victim 的 `k_itimer`
-2. 用 exploit 自己的 physrw 读 `it_signal`，把 victim `signal_struct` 里 **3 个 CPU-clock
-   的 timerqueue 树根**（rb_root + rb_leftmost）清零
-3. 之后即使 parked 进程死掉、zombie 被 reap，遍历的是空树，不会再二次摘链
+Before parking, the process now:
+1. Records each held victim's `k_itimer`
+2. Uses the exploit's own physrw to read `it_signal` and zeroes the **three CPU-clock timerqueue tree roots** (rb_root + rb_leftmost) in the victim's `signal_struct`
+3. This leaves an empty tree to traverse if the parked process later dies and the zombie is reaped, preventing a second unlink
 
-偏移是从 EZIF 6.1.162 内核 BTF 校准的，不是猜的：
+Offsets were calibrated from the EZIF 6.1.162 kernel BTF; they are not guesses:
 
-| 字段 | 偏移 |
+| Field | Offset |
 |---|---|
 | `k_itimer.it_signal` | 0x60 |
 | `signal_struct.posix_cputimers` | 0x120 |
 | `posix_cputimer_base` stride / `tqhead` | 0x18 / +0x8 |
-| 三个树根 | sig + 0x128 / 0x140 / 0x158 |
+| Three tree roots | sig + 0x128 / 0x140 / 0x158 |
 
-读之前有范围校验，偏移不对就跳过、不写内存。
+Bounds are checked before reading; if an offset is invalid, the code skips it and writes no memory.
 
-## 0x01 一次开机只跑一次（强制）
+## 0x01 One run per boot (enforced)
 
-实测坑：同一个开机会话里连跑几次 98260，内核状态变脏后 exploit 会在 plant 中途直接 panic
-（日志断在 plant1，连 parking 都没到）。现在 App 会记录本开机的尝试结果：
-- 同一开机已尝试过且没成功 → 直接拦住，提示"请先重启"
-- 成功则放行，不再重复提示
+Observed issue: running 98260 multiple times during one boot can leave the kernel state dirty, causing the exploit to panic partway through plant
+(the log stops at plant1, before parking). The app now records the attempt result for the current boot:
+- If an attempt has already failed during this boot → block another attempt and prompt "Please reboot first"
+- If an attempt succeeded, allow it without showing the prompt again
 
-## 0x02 3.2.5 路径确认可用
+## 0x02 3.2.5 path confirmed working
 
-实机确认（SM-S9280 EZIF）：
-- 3.2.5 + ephemeral：root 正常
-- 软重启不再硬重启
-- 软重启后 Vector / Zygisk 模块能正常加载
+Verified on a real device (SM-S9280 EZIF):
+- 3.2.5 + ephemeral: root works normally
+- Soft reboot no longer causes a hard reboot
+- Vector / Zygisk modules load normally after a soft reboot
 
-EZIF 默认仍是 3.2.5。
+EZIF continues to default to 3.2.5.
 
 ## 0x03 3.3.0
 
-3.3.0 现在只做一件事：用假 `am` 挡掉 ksud 的"自动打开管理器"。
-**不再移走 `/data/adb/modules`** —— 上一版那么做会跳过 KSU 的 module stage，
-Vector/Zygisk 在本开机内永远不加载（3.2.5 路径正常、3.3.0 不正常的根因）。
+3.3.0 now does only one thing: uses a fake `am` to block ksud from "automatically opening the manager."
+**It no longer moves `/data/adb/modules`** — doing so in the previous release skipped KSU's module stage,
+so Vector/Zygisk would never load during that boot (the reason the 3.2.5 path worked while 3.3.0 did not).
 
-代价：3.3.0 的 late-load 会正常跑 stage，Vector/Zygisk 自己重启 system_server（一次框架重启）。
-3.3.0 仍标为实验档：它的 stock 多 KMI 模块在 EZIF 上偶发 system_server 崩溃循环 → RescueParty → 整机重启。
+Tradeoff: 3.3.0 late-load now runs the stage normally, and Vector/Zygisk restart system_server (one framework restart).
+3.3.0 remains experimental: its stock multi-KMI module can occasionally cause a system_server crash loop on EZIF → RescueParty → full-device reboot.
 
-## 0x04 其他
+## 0x04 Other
 
-- 引擎在日志/主页统一叫「98260 UAF」（SamTimer 只是实现参考，不是漏洞名）
-- SM-S921E DZIF 加入机型表（issue #33 实测 98260 + 3.2.5）
+- The engine is now consistently called "98260 UAF" in logs and on the home page (SamTimer is an implementation reference, not the vulnerability name)
+- Added SM-S921E DZIF to the model table (issue #33: tested with 98260 + 3.2.5)
 
-NanoTurtle,2026/11/08
+NanoTurtle, 2026/11/08

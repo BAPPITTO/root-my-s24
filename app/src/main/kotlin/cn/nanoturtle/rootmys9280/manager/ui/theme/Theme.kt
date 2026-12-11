@@ -19,8 +19,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import cn.nanoturtle.rootmys9280.manager.di.ServiceLocator
 
-/** Pixel Material You 风格圆角：大圆角、圆润饱满。 */
-private val PixelShapes = Shapes(
+/** One UI 9-style shape scale: calm, soft cards and compact controls. */
+private val OneUiShapes = Shapes(
     extraSmall = RoundedCornerShape(8.dp),
     small = RoundedCornerShape(12.dp),
     medium = RoundedCornerShape(20.dp),
@@ -58,7 +58,8 @@ fun VectorTheme(content: @Composable () -> Unit) {
 
     MaterialExpressiveTheme(
         colorScheme = scheme,
-        shapes = PixelShapes,
+        typography = OneUiTypography,
+        shapes = OneUiShapes,
         // The expressive motion scheme is what makes a state change feel caused rather than
         // scheduled. It drives the status indicator's shape morph and the nav transitions.
         motionScheme = MotionScheme.expressive(),

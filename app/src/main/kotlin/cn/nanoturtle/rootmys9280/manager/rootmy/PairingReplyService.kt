@@ -8,18 +8,23 @@ import android.os.Looper
 import android.util.Log
 
 /**
- * 接收通知上 RemoteInput 配对码的 Service（与 Shizuku 的 AdbPairingService 等效）。
+ * Service that receives pairing codes from notification RemoteInput
+ * (equivalent to Shizuku's AdbPairingService).
  *
- * 为什么必须用 Service 而不是 Activity：
- * 通知上的「输入配对码」确认后，若 PendingIntent 指向 Activity，系统会把该 Activity
- * 带到前台——用户被跳回 App，系统设置里的「使用配对码配对设备」页面随之失焦，
- * 三星上该页面失焦即关闭，配对服务随之停止，端口失效。
+ * Why use a Service instead of an Activity:
+ * After confirming "Enter pairing code" in the notification, if the PendingIntent targets an
+ * Activity, the system brings that Activity to the foreground. This returns the user to the app
+ * and takes focus from the "Pair device with pairing code" screen in system settings. On Samsung
+ * devices, that screen closes when it loses focus, stopping the pairing service and invalidating
+ * the port.
  *
- * Service 在后台处理，不打断配对码页面，用户全程停留在系统设置，配对码保持有效。
+ * The Service handles the reply in the background without interrupting the pairing screen,
+ * keeping the code valid while the user remains in system settings.
  *
- * 注意：本 Service 由 `PendingIntent.getForegroundService` 启动（见 AdbPairingFlow），
- * 因此**必须**在 onStartCommand 返回前调用 startForeground；否则系统在 Android 12+
- * 会直接判为「后台启动普通 Service」而拒绝启动，症状就是输完配对码毫无反应。
+ * Note: this Service is started with `PendingIntent.getForegroundService` (see AdbPairingFlow),
+ * so it **must** call startForeground before onStartCommand returns. Otherwise, Android 12+
+ * rejects it as a regular Service started from the background, and entering the pairing code
+ * appears to do nothing.
  */
 class PairingReplyService : Service() {
 
@@ -27,19 +32,26 @@ class PairingReplyService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Log.i(TAG, "onStartCommand: action=${intent?.action}")
-        AdbPairingFlow.diag("收到配对码通知回调（Service 已启动）action=${intent?.action}")
+        AdbPairingFlow.diag("Received pairing-code notification callback (Service started) action=${intent?.action}")
 
-        // 前台服务通道的硬性要求：5 秒内必须 startForeground，否则系统终止进程。
+        // The notification may launch this service after Android has reclaimed the app process.
+        // Recreate the same persistent ADB key before forwarding the pairing intent.
+        if (AdbWirelessController.getAdbKey() == null) {
+            AdbWirelessController.init(java.io.File(filesDir, "adb"))
+        }
+
+        // Foreground-service requirement: call startForeground within 5 seconds or the system terminates the process.
         runCatching {
             startForeground(AdbPairingFlow.FOREGROUND_ID, AdbPairingFlow.foregroundNotification(this))
         }.onFailure { Log.w(TAG, "startForeground failed", it) }
 
-        // 与 MainActivity 相同的转发：解析 RemoteInput 结果 → 执行配对
+        // Parse the RemoteInput result and perform pairing inside this private service.
         AdbPairingFlow.handleIntent(this, intent)
 
-        // 配对是异步协程（SPAKE2 + TLS 握手通常数秒）。这里不能立刻 stopSelf：
-        // Service 一停进程就降级，协程可能被杀 → 又是「无反应」。
-        // 保持前台存活一段时间兜住整个配对窗口，之后自动清理。
+        // Pairing runs in an asynchronous coroutine (SPAKE2 + TLS handshake usually takes seconds).
+        // Do not call stopSelf immediately: once the Service stops, the process is downgraded and
+        // the coroutine may be killed, again making it look like nothing happened. Keep the
+        // foreground service alive through the pairing window, then clean it up automatically.
         Handler(Looper.getMainLooper()).postDelayed({
             runCatching { stopForeground(STOP_FOREGROUND_DETACH) }
             stopSelf(startId)
@@ -51,7 +63,7 @@ class PairingReplyService : Service() {
     companion object {
         private const val TAG = "PairingReplyService"
 
-        /** 前台服务保活时长：覆盖 SPAKE2+TLS 配对与自动连接。 */
-        private const val KEEP_ALIVE_MS = 30_000L
+        /** Foreground-service keep-alive duration, covering SPAKE2+TLS pairing and automatic connection. */
+        private const val KEEP_ALIVE_MS = 60_000L
     }
 }

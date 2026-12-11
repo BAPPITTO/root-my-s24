@@ -1,7 +1,12 @@
 package cn.nanoturtle.rootmys9280.manager.rootmy
 
+import android.system.ErrnoException
+import android.system.Os
+import android.system.OsConstants
 import java.io.DataInputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
@@ -11,30 +16,34 @@ import java.security.KeyPair
 import java.security.KeyPairGenerator
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
+import java.util.UUID
 import javax.net.ssl.SSLSocket
 import kotlin.concurrent.thread
 
 /**
- * 无线调试授权执行器：纯 Kotlin 实现的 ADB 协议客户端。
+ * Wireless-debugging command executor: an ADB protocol client implemented entirely in Kotlin.
  *
- * 使用 Android 11+ 的「开发者选项 → 无线调试」直连授权：
- * 1. 用户开启无线调试，App 内输入「IP:端口」（系统设置里显示的连接端口 39xxx）
- * 2. 本类用 RSA 密钥对走 ADB 协议认证（首次设备会弹 RSA 指纹确认，点允许）
- * 3. 认证通过后以 shell (uid 2000) 权限执行命令 —— 与 Shizuku 同权限等级
+ * Direct authorization through Android 11+'s "Developer options -> Wireless debugging":
+ * 1. The user enables wireless debugging and enters "IP:port" in the app (the connection port
+ *    shown in system settings, 39xxx).
+ * 2. This class authenticates through the ADB protocol using an RSA key pair (the first
+ *    connection prompts the user to approve the RSA fingerprint).
+ * 3. After authentication, commands run with shell (uid 2000) permissions—the same level as Shizuku.
  *
- * 参考 Shizuku（Apache-2.0）的实现：
- * - [pair]：adb pair（TLS + SPAKE2 + 6 位配对码）预授权公钥，之后 connect 免弹窗
- * - [authenticate]：支持 STLS（CNXN → A_STLS → TLS 升级）与经典 AUTH token 两条路径
- * - 公钥格式为 Android 二进制 RSAPublicKey（与 authorized_keys 一致）
+ * Based on Shizuku's (Apache-2.0) implementation:
+ * - [pair]: adb pair (TLS + SPAKE2 + 6-digit pairing code) pre-authorizes the public key,
+ *   so later connections need no prompt.
+ * - [authenticate]: supports both STLS (CNXN -> A_STLS -> TLS upgrade) and classic AUTH-token paths.
+ * - Public-key format is Android binary RSAPublicKey (matching authorized_keys).
  *
- * 协议参考：Android 平台 tools adb 的 host 协议（CNXN/AUTH/STLS/OPEN/WRTE/CLSE）。
- * 不做 mDNS 自动发现（保持轻量），端口由用户从系统设置读取输入。
+ * Protocol reference: the Android platform tools adb host protocol (CNXN/AUTH/STLS/OPEN/WRTE/CLSE).
+ * No mDNS auto-discovery (to keep this lightweight); the user reads and enters the port from system settings.
  */
 object AdbWirelessController : ShellExecutor {
 
     private const val TAG = "AdbWirelessController"
 
-    // ---- ADB 协议常量 ----
+    // ---- ADB protocol constants ----
     private const val CMD_CNXN = 0x4e584e43 // "CNXN"
     private const val CMD_AUTH = 0x48545541 // "AUTH"
     private const val CMD_OPEN = 0x4e45504f // "OPEN"
@@ -52,39 +61,39 @@ object AdbWirelessController : ShellExecutor {
     private const val MAX_PAYLOAD = 4096
     private const val STLS_VERSION = 0x01000000
 
-    /** 与 Shizuku shell 相同的最大等待时长。 */
+    /** Maximum wait duration, matching Shizuku shell. */
     private const val CONNECT_TIMEOUT_MS = 8_000
-    /** 认证等待：首次连接需用户点击设备上的 RSA 指纹允许框，留足时间 */
+    /** Authentication timeout: allow enough time for the user to approve the RSA fingerprint on first connection. */
     private const val AUTH_TIMEOUT_MS = 30_000
 
-    // ---- 状态 ----
+    // ---- State ----
     @Volatile private var socket: Socket? = null
     @Volatile private var input: DataInputStream? = null
     @Volatile private var output: OutputStream? = null
     private var adbKey: AdbKey? = null
     private var nextLocalId = 1
 
-    /** 全局 reader 线程：连接建立后启动，统一读取所有消息并按 remoteId 分发。 */
+    /** Global reader thread, started after connection; reads all messages and dispatches by remoteId. */
     @Volatile private var readerThread: Thread? = null
 
-    /** 等待 OPEN OKAY 的 future（localId → remoteId 完成值） */
+    /** Future waiting for OPEN OKAY (completion value: localId -> remoteId). */
     private val pendingOpens = HashMap<Int, java.util.concurrent.CompletableFuture<Int>>()
 
-    /** 活跃通道（remoteId → AdbProcess），reader 据此分发 WRTE/CLSE */
+    /** Active channels (remoteId -> AdbProcess); the reader dispatches WRTE/CLSE through this map. */
     private val activeProcesses = HashMap<Int, AdbProcess>()
 
     @Volatile private var keyFileDir: File? = null
 
-    /** 由 RootViewModel 在启动时注入密钥存储目录（App 私有目录）。 */
+    /** Key-storage directory injected by RootViewModel at startup (app-private directory). */
     fun init(keyDir: File) {
         keyFileDir = keyDir
         adbKey = AdbKey(loadOrCreateKeyPair(keyDir))
     }
 
-    /** 供 AdbPairingFlow 获取密钥用于通知配对。 */
+    /** Exposes the key to AdbPairingFlow for notification-based pairing. */
     fun getAdbKey(): AdbKey? = adbKey
 
-    /** 通知配对是否已有已配对的密钥（仍在 init 后有效）。 */
+    /** Whether notification pairing has a paired key available (remains valid after init). */
     fun isKeyReady(): Boolean = adbKey != null
 
     fun isConnected(): Boolean {
@@ -94,7 +103,7 @@ object AdbWirelessController : ShellExecutor {
 
     override fun isReady(): Boolean = isConnected()
 
-    /** 关闭连接。 */
+    /** Close the connection. */
     fun disconnect() {
         readerThread?.interrupt()
         readerThread = null
@@ -112,7 +121,7 @@ object AdbWirelessController : ShellExecutor {
         output = null
     }
 
-    // ================= ADB 传输层 =================
+    // ================= ADB transport layer =================
 
     private class AdbMessage(val command: Int, val arg0: Int, val arg1: Int, val payload: ByteArray) {
         val payloadString: String get() = String(payload, Charsets.UTF_8)
@@ -127,7 +136,7 @@ object AdbWirelessController : ShellExecutor {
             if (n < 0) throw java.io.EOFException("adb connection closed")
             off += n
         }
-        // ADB 消息头全部为 little-endian
+        // All ADB message headers are little-endian.
         val command = leInt(buf, 0)
         val arg0 = leInt(buf, 4)
         val arg1 = leInt(buf, 8)
@@ -175,13 +184,14 @@ object AdbWirelessController : ShellExecutor {
         buf[off + 3] = ((v ushr 24) and 0xff).toByte()
     }
 
-    // ================= 认证 =================
+    // ================= Authentication =================
 
     /**
-     * 连接并认证。首次连接时设备端会弹出 RSA 指纹确认框，
-     * 用户点「允许」后完成认证（与电脑 adb connect 首次弹窗相同）。
-     * 若此前已通过 [pair] 配对，设备已信任公钥，连接免弹窗。
-     * @return 成功/失败；失败时 message 说明原因（如需要用户点允许）。
+     * Connect and authenticate. On the first connection, the device shows an RSA fingerprint
+     * confirmation dialog; authentication completes when the user taps "Allow" (as with the
+     * first prompt from desktop adb connect). If already paired with [pair], the device trusts
+     * the public key and no prompt appears.
+     * @return Success/failure; on failure, message explains the reason (e.g. user approval is needed).
      */
     fun connect(host: String, port: Int): Pair<Boolean, String> {
         disconnect()
@@ -194,7 +204,7 @@ object AdbWirelessController : ShellExecutor {
             output = s.getOutputStream()
             val key = adbKey ?: throw IllegalStateException("key not initialized")
             authenticate(key, host, port)
-            // 认证完成，启动全局 reader 接收后续消息（OKAY/WRTE/CLSE）
+            // Authentication complete; start the global reader for subsequent messages (OKAY/WRTE/CLSE).
             startGlobalReader()
             Pair(true, "connected")
         } catch (t: Throwable) {
@@ -204,15 +214,16 @@ object AdbWirelessController : ShellExecutor {
     }
 
     /**
-     * adb pair 配对：TLS + SPAKE2 + 6 位配对码，把本机 RSA 公钥预授权给设备。
+     * adb pair: use TLS + SPAKE2 + a 6-digit pairing code to pre-authorize this device's RSA public key.
      *
-     * 与 `adb pair IP:配对端口 配对码` 等价：
-     * 配对成功后设备把公钥加入 authorized_keys，之后 [connect] 39xxx 端口免 RSA 弹窗。
+     * Equivalent to `adb pair IP:pairing-port pairing-code`:
+     * after successful pairing, the device adds the public key to authorized_keys, so [connect]
+     * on port 39xxx no longer requires an RSA prompt.
      *
-     * @param host 设备 IP
-     * @param pairPort 无线调试设置里「使用配对码配对设备」显示的端口（37xxx）
-     * @param pairCode 设备屏幕上的 6 位配对码
-     * @return null=成功；否则错误消息
+     * @param host Device IP
+     * @param pairPort Port shown by "Pair device with pairing code" in wireless debugging settings (37xxx)
+     * @param pairCode 6-digit pairing code shown on the device
+     * @return null on success; otherwise, an error message
      */
     fun pair(host: String, pairPort: Int, pairCode: String): String? {
         val key = adbKey ?: return "key not initialized"
@@ -230,18 +241,18 @@ object AdbWirelessController : ShellExecutor {
     }
 
     /**
-     * 认证：支持两条路径（与 adb 客户端一致）——
-     * 1. STLS：CNXN 后收到 A_STLS → 升级 TLS（客户端证书）→ 认证完成
-     * 2. 经典 AUTH：CNXN → AUTH(token) → 签名 →（必要时发公钥）→ CNXN
+     * Authentication supports two paths (matching the adb client):
+     * 1. STLS: receive A_STLS after CNXN -> upgrade to TLS (client certificate) -> authenticated.
+     * 2. Classic AUTH: CNXN -> AUTH(token) -> sign -> (send public key if needed) -> CNXN.
      */
     private fun authenticate(key: AdbKey, host: String, port: Int) {
-        // 1. 发送 CNXN 握手
+        // 1. Send CNXN handshake.
         sendMessage(CMD_CNXN, VERSION, MAX_PAYLOAD, "host::\u0000".toByteArray(Charsets.UTF_8))
 
-        // 2. 读取首个响应：STLS 或 AUTH
+        // 2. Read the first response: STLS or AUTH.
         val first = readMessage()
         if (first.command == CMD_STLS) {
-            // 3. STLS 升级：回复版本 → TLS 握手（客户端证书 = 我们的自签名 X509）
+            // 3. STLS upgrade: reply with version -> TLS handshake (client certificate is our self-signed X.509).
             sendMessage(CMD_STLS, STLS_VERSION, 0)
             val keySslContext = key.sslContext
             val raw = socket ?: throw IllegalStateException("socket closed")
@@ -249,8 +260,9 @@ object AdbWirelessController : ShellExecutor {
             tls.startHandshake()
             input = DataInputStream(tls.getInputStream())
             output = tls.getOutputStream()
-            // TLS 升级后，设备校验客户端证书公钥是否已授权：
-            // 已配对 → 直接 CNXN；未配对 → 仍走 AUTH（发送公钥等弹窗）
+            // After the TLS upgrade, the device checks whether the client certificate's public key
+            // is authorized: paired -> direct CNXN; not paired -> continue with AUTH (send public key
+            // and wait for the user prompt).
             val afterTls = readMessage()
             if (afterTls.command == CMD_CNXN) return
             if (afterTls.command != CMD_AUTH) {
@@ -266,7 +278,7 @@ object AdbWirelessController : ShellExecutor {
         handleAuthChallenge(first, key)
     }
 
-    /** 处理 AUTH 挑战循环（设备可能多次要求签名/公钥）。 */
+    /** Handle the AUTH challenge loop (the device may request a signature/public key more than once). */
     private fun handleAuthChallenge(first: AdbMessage, key: AdbKey) {
         var msg = first
         val deadline = System.currentTimeMillis() + AUTH_TIMEOUT_MS
@@ -274,17 +286,17 @@ object AdbWirelessController : ShellExecutor {
             when (msg.command) {
                 CMD_AUTH -> when (msg.arg0) {
                     AUTH_TOKEN -> {
-                        // 用私钥签名 token
+                        // Sign the token with the private key.
                         val signed = key.sign(msg.payload)
                         sendMessage(CMD_AUTH, AUTH_SIGNATURE, 0, signed)
                     }
                     AUTH_RSAPUBLICKEY -> {
-                        // 设备请求公钥（首次连接，弹 RSA 指纹确认框）
+                        // Device requests the public key (first connection; shows RSA fingerprint prompt).
                         sendMessage(CMD_AUTH, AUTH_RSAPUBLICKEY, 0, key.adbPublicKey)
                     }
                     else -> throw IllegalStateException("unknown auth type ${msg.arg0}")
                 }
-                CMD_CNXN -> return // 认证完成
+                CMD_CNXN -> return // Authentication complete.
                 else -> throw IllegalStateException("unexpected auth reply 0x${msg.command.toString(16)}")
             }
             msg = readMessage()
@@ -292,11 +304,11 @@ object AdbWirelessController : ShellExecutor {
         throw IllegalStateException("auth timeout")
     }
 
-    // ================= Shell 通道 =================
+    // ================= Shell channel =================
 
     override fun exec(cmd: Array<String>, env: Array<String>?, dir: String?): Process {
-        // adb 的 shell/exec 服务本质上执行 `sh -c <整条命令>`，无法直接传 argv，
-        // 所以把每个参数做单引号 shell 转义后拼接（与 adb 客户端行为一致）。
+        // adb's shell/exec service essentially runs `sh -c <entire command>` and cannot pass argv
+        // directly, so quote each argument with single-quote shell escaping (matching adb behavior).
         val shellCmd = buildString {
             if (dir != null) append("cd ${escape(dir)} && ")
             if (env != null && env.isNotEmpty()) {
@@ -305,13 +317,13 @@ object AdbWirelessController : ShellExecutor {
             }
             append(cmd.joinToString(" ") { escape(it) })
         }
-        // shell: 服务 —— adbd 用 `/system/bin/sh -c <整条命令>` 执行，
-        // 支持 cd/env/&& 等 shell 语法（exec: 服务是直接 execve 分词，不支持）
+        // shell: service -- adbd runs `/system/bin/sh -c <entire command>`,
+        // supporting shell syntax such as cd/env/&& (exec: service uses execve argument parsing and does not).
         val (localId, remoteId) = openShell("shell:$shellCmd")
         return AdbProcess(this, remoteId, localId).also { registerProcess(remoteId, it) }
     }
 
-    /** 单引号 shell 转义：'  ->  '\''  */
+    /** Single-quote shell escaping: ' -> '\'' */
     private fun escape(s: String): String = "'" + s.replace("'", "'\\''") + "'"
 
     private fun openShell(service: String): Pair<Int, Int> {
@@ -320,7 +332,7 @@ object AdbWirelessController : ShellExecutor {
         synchronized(pendingOpens) { pendingOpens[localId] = future }
         android.util.Log.i(TAG, "CMD_OPEN localId=$localId service=$service")
         sendMessage(CMD_OPEN, localId, 0, "$service\u0000".toByteArray(Charsets.UTF_8))
-        // 全局 reader 收到 OKAY 后完成 future
+        // The global reader completes the future after receiving OKAY.
         return try {
             val remoteId = future.get(15, java.util.concurrent.TimeUnit.SECONDS)
             Pair(localId, remoteId)
@@ -332,8 +344,9 @@ object AdbWirelessController : ShellExecutor {
     }
 
     /**
-     * 启动全局 reader：连接认证完成后调用一次。
-     * 统一读取所有消息：OKAY 完成 pending future，WRTE 分发给对应通道，CLSE 标记通道结束。
+     * Start the global reader once connection authentication is complete.
+     * Read all messages centrally: OKAY completes the pending future, WRTE is dispatched to its
+     * channel, and CLSE marks a channel as closed.
      */
     private fun startGlobalReader() {
         if (readerThread != null) return
@@ -352,16 +365,17 @@ object AdbWirelessController : ShellExecutor {
                             }
                         }
                         CMD_WRTE, CMD_READ -> {
-                            // 服务端 WRTE: arg0 = remote id
+                            // Server WRTE: arg0 = remote ID.
                             val remoteId = msg.arg0
                             synchronized(activeProcesses) {
                                 activeProcesses[remoteId]?.enqueueData(msg.payload)
                             }
                         }
                         CMD_CLSE -> {
-                            // 服务端关闭通道：arg0 = remoteId, arg1 = localId。
-                            // ADB 协议要求双向关闭：必须回 CLSE(localId, remoteId) 确认，
-                            // 否则 adbd 认为通道未关闭，可能拒绝后续 OPEN。
+                            // Server closes the channel: arg0 = remoteId, arg1 = localId.
+                            // ADB requires a bidirectional close: reply with CLSE(localId, remoteId)
+                            // as acknowledgement, or adbd may consider the channel open and reject
+                            // subsequent OPEN requests.
                             val remoteId = msg.arg0
                             val localId = msg.arg1
                             synchronized(activeProcesses) {
@@ -369,13 +383,13 @@ object AdbWirelessController : ShellExecutor {
                             }
                             runCatching { sendMessage(CMD_CLSE, localId, remoteId) }
                         }
-                        CMD_CNXN -> { /* 忽略 */ }
-                        else -> { /* 未知消息忽略 */ }
+                        CMD_CNXN -> { /* Ignore. */ }
+                        else -> { /* Ignore unknown messages. */ }
                     }
                 }
             } catch (t: Throwable) {
                 android.util.Log.w(TAG, "reader thread died: $t", t)
-                // 连接断开/异常：结束所有等待与活跃通道
+                // Connection lost/error: end all waits and active channels.
                 synchronized(pendingOpens) {
                     val it = pendingOpens.values.iterator()
                     while (it.hasNext()) it.next().completeExceptionally(IllegalStateException("adb disconnected", t))
@@ -414,7 +428,8 @@ object AdbWirelessController : ShellExecutor {
     }
 
     override fun writeFile(remotePath: String, mode: String, source: InputStream) {
-        // 用 exec 启动 sh -c，把 source 写入其 stdin（rm 清旧文件防 root 属主覆盖失败）
+        // Start sh -c with exec and write source to its stdin (remove the old file to avoid
+        // overwrite failure due to root ownership).
         val process = exec(
             arrayOf(
                 "sh", "-c",
@@ -441,24 +456,25 @@ object AdbWirelessController : ShellExecutor {
     }
 
     /**
-     * 暂存失败时的现场取证。
+     * Capture diagnostic evidence when staging fails.
      *
-     * 线上曾出现「卡在 [2/5] 推送」但日志里只有一句
-     * `sh: can't create ...: Permission denied`，无法判断是目录不可写、还是旧文件
-     * 属主/标签不对（后者的 `rm -f` 会静默失败，因为 rm 的 stderr 被 2>/dev/null 吞了）。
-     * 这里把 uid/selinux 上下文、目录权限、目标文件属主一并带回云端日志。
+     * A reported failure stalled at "[2/5] Push" with only
+     * `sh: can't create ...: Permission denied` in the logs. It was impossible to tell whether
+     * the directory was unwritable or the existing file had the wrong owner/label (in the latter
+     * case, `rm -f` failed silently because rm's stderr was redirected to /dev/null).
+     * Include the UID/SELinux context, directory permissions, and target-file owner in the uploaded log.
      */
     private fun stagingDiagnostics(remotePath: String): String {
         return try {
             val dir = remotePath.substringBeforeLast('/')
             val (_, out) = shell("id 2>&1; ls -ld '$dir' 2>&1; ls -l '$remotePath' 2>&1")
-            if (out.isBlank()) "" else " | 现场: " + out.trim().replace('\n', ';')
+            if (out.isBlank()) "" else " | Diagnostics: " + out.trim().replace('\n', ';')
         } catch (_: Throwable) {
             ""
         }
     }
 
-    // ================= 密钥管理 =================
+    // ================= Key management =================
 
     private fun loadOrCreateKeyPair(dir: File): KeyPair {
         val privFile = File(dir, "adb_key")
@@ -472,27 +488,67 @@ object AdbWirelessController : ShellExecutor {
                 val pub = kf.generatePublic(X509EncodedKeySpec(pubBytes))
                 return KeyPair(pub, priv)
             } catch (_: Throwable) {
-                // 密钥损坏则重建
+                // Recreate a corrupted key.
             }
         }
         val gen = KeyPairGenerator.getInstance("RSA")
         gen.initialize(2048)
         val kp = gen.generateKeyPair()
         dir.mkdirs()
-        privFile.writeBytes(kp.private.encoded)
-        pubFile.writeBytes(kp.public.encoded)
+        writePrivateAtomically(privFile, kp.private.encoded)
+        writePrivateAtomically(pubFile, kp.public.encoded)
         return kp
     }
 
-    // ================= Process 包装 =================
+    private fun writePrivateAtomically(target: File, bytes: ByteArray) {
+        val parent = target.parentFile ?: throw IOException("ADB key has no parent directory")
+        if (!parent.exists() && !parent.mkdirs() && !parent.isDirectory) {
+            throw IOException("Could not create ADB key directory: ${parent.path}")
+        }
+
+        var temp: File? = null
+        try {
+            var descriptor: java.io.FileDescriptor? = null
+            for (attempt in 1..10) {
+                val candidate = File(parent, "${target.name}.$attempt.${UUID.randomUUID()}.tmp")
+                try {
+                    descriptor = Os.open(
+                        candidate.absolutePath,
+                        OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL,
+                        OsConstants.S_IRUSR or OsConstants.S_IWUSR,
+                    )
+                    temp = candidate
+                    break
+                } catch (e: ErrnoException) {
+                    if (e.errno != OsConstants.EEXIST) {
+                        throw IOException("Could not create ADB key staging file", e)
+                    }
+                }
+            }
+            val stagingFile = temp ?: throw IOException("Could not allocate ADB key staging file")
+            val stagingDescriptor = descriptor
+                ?: throw IOException("Could not open ADB key staging file")
+            FileOutputStream(stagingDescriptor).use { output ->
+                output.write(bytes)
+                output.fd.sync()
+            }
+            Os.rename(stagingFile.absolutePath, target.absolutePath)
+        } catch (e: ErrnoException) {
+            throw IOException("Could not atomically write ADB key: ${target.path}", e)
+        } finally {
+            temp?.delete()
+        }
+    }
+
+    // ================= Process wrapper =================
 
     /**
-     * 把 ADB shell 通道包装成 [Process]。
+     * Wrap an ADB shell channel as a [Process].
      *
-     * 数据由全局 reader 线程按 remoteId 分发到本通道的队列：
-     * - inputStream 读服务端输出，errorStream 复用同通道（adb shell 合并了 stderr）
-     * - outputStream 写服务端 stdin
-     * - [available] 反映队列中未读字节数（RootViewModel 的 drainProcessOutput 依赖它轮询）
+     * Data is dispatched by the global reader thread to this channel's queue by remoteId:
+     * - inputStream reads server output; errorStream shares the channel (adb shell merges stderr)
+     * - outputStream writes to server stdin
+     * - [available] reports unread bytes in the queue (RootViewModel's drainProcessOutput polls it)
      */
     private class AdbProcess(
         private val controller: AdbWirelessController,
@@ -500,12 +556,12 @@ object AdbWirelessController : ShellExecutor {
         private val localId: Int,
     ) : Process() {
         /**
-         * 按**块**缓冲，而不是逐字节。
+         * Buffer in **blocks**, not byte by byte.
          *
-         * 旧实现用 `LinkedBlockingDeque<Byte>` 逐个 put：推送 5 MB 的 ksud 会产生
-         * 数百万个装箱 Byte 与队列节点（约数百 MB 内存），同时读写两端各要付出
-         * 数百万次加锁 —— 实测表现就是「载荷推不上去」。改成按块之后，
-         * 内存与锁开销都降到数据块数量级。
+         * The old implementation inserted bytes individually into `LinkedBlockingDeque<Byte>`.
+         * Sending a 5 MB ksud created millions of boxed Byte objects and queue nodes (hundreds
+         * of MB of memory), with millions of lock operations on both sides. In testing, payload
+         * uploads stalled. Block buffering reduces memory and lock overhead to the number of blocks.
          */
         private val readChunks = java.util.concurrent.LinkedBlockingDeque<ByteArray>()
         @Volatile private var currentChunk: ByteArray? = null
@@ -514,13 +570,14 @@ object AdbWirelessController : ShellExecutor {
         private val sharedStream by lazy { AdbInputStream() }
         private val inputStreamImpl: InputStream by lazy { sharedStream }
         private val outputStreamImpl: OutputStream by lazy { AdbOutputStream() }
-        // adb shell 服务把 stderr 合并进同一通道，errorStream 与 inputStream 共享同一缓冲，
-        // 避免两个独立流竞争消费数据（drainProcessOutput 先读 input 再读 error，不会丢）
+        // The adb shell service merges stderr into the same channel, so errorStream and inputStream
+        // share one buffer. This prevents two independent streams from competing for data
+        // (drainProcessOutput reads input first, then error, without losing output).
         private val errorStreamImpl: InputStream by lazy { sharedStream }
         @Volatile private var exitCode: Int? = null
         private val exitLock = Object()
 
-        /** 由全局 reader 调用：写入服务端发来的数据（过滤 pty 的 \r）。 */
+        /** Called by the global reader to write data from the server (filtering pty's \r). */
         fun enqueueData(payload: ByteArray) {
             if (payload.isEmpty()) return
             val hasCr = payload.any { it.toInt() == '\r'.code }
@@ -537,11 +594,12 @@ object AdbWirelessController : ShellExecutor {
             if (chunk.isNotEmpty()) readChunks.put(chunk)
         }
 
-        /** 由全局 reader 调用：服务端 CLSE 或连接断开。唤醒阻塞的读（EOF 由 exitCode 判定）。 */
+        /** Called by the global reader on server CLSE or disconnect. Wakes blocked reads
+         * (EOF is determined by exitCode). */
         fun markClosed() {
-            // 注意：不能 put(null) 做 EOF 哨兵 —— LinkedBlockingDeque 禁止 null 元素，
-            // 会抛 NPE 杀死 reader 线程。EOF 判定在 AdbInputStream.read() 里靠
-            // `exitCode != null && 缓冲耗尽` 完成。
+            // Do not use put(null) as an EOF sentinel: LinkedBlockingDeque forbids null elements,
+            // which would throw NPE and kill the reader thread. EOF is detected in
+            // AdbInputStream.read() by `exitCode != null && buffer empty`.
             synchronized(exitLock) {
                 exitCode = exitCode ?: 0
                 exitLock.notifyAll()
@@ -568,7 +626,7 @@ object AdbWirelessController : ShellExecutor {
         override fun exitValue(): Int = exitCode ?: throw IllegalThreadStateException("process has not exited")
 
         override fun destroy() {
-            // 客户端主动关闭：CLSE(localId, remoteId)
+            // Client-initiated close: CLSE(localId, remoteId).
             runCatching { controller.sendMessage(CMD_CLSE, localId, remoteId) }
             controller.unregisterProcess(remoteId)
             synchronized(exitLock) {
@@ -586,7 +644,8 @@ object AdbWirelessController : ShellExecutor {
 
         private inner class AdbInputStream : InputStream() {
 
-            /** 当前块耗尽了就换下一块；没有可换的且进程已结束 → null 表示 EOF。 */
+            /** Move to the next block when this one is exhausted; return null for EOF if
+             * there is no next block and the process has ended. */
             private fun nextChunk(): ByteArray? {
                 while (true) {
                     val c = currentChunk
@@ -600,7 +659,7 @@ object AdbWirelessController : ShellExecutor {
                         continue
                     }
                     if (exitCode != null && readChunks.isEmpty()) return null
-                    // 队列暂时空：等一小会儿再试（避免忙等）
+                    // Queue temporarily empty: wait briefly before retrying (avoid busy-waiting).
                     try {
                         Thread.sleep(5)
                     } catch (_: InterruptedException) {
@@ -644,16 +703,16 @@ object AdbWirelessController : ShellExecutor {
             }
 
             /**
-             * 关闭写方向 —— 这一步**不能省**。
+             * Close the write direction—this step **is required**.
              *
-             * `OutputStream.close()` 的默认实现是空操作，而调用方（writeFile）用
-             * `process.outputStream.use { ... }` 表达「输入结束」。若不在这里发 CLSE，
-             * 对端那条 `cat > /data/local/tmp/ksud` 会一直等 EOF 不返回，
-             * 随后 `process.waitFor()` 永久阻塞 —— 用户侧的表现就是
-             * 「开始 root 后载荷推不上去、流程卡死」。
+             * The default `OutputStream.close()` is a no-op, while the caller (writeFile) uses
+             * `process.outputStream.use { ... }` to signal that input is complete. Without sending
+             * CLSE here, the remote `cat > /data/local/tmp/ksud` waits forever for EOF, and
+             * `process.waitFor()` then blocks indefinitely. To the user, the payload fails to upload
+             * after starting root and the flow hangs.
              *
-             * ADB 通道没有 TCP 那种半关闭语义，CLSE 即「本端不再发送」，
-             * 服务端会据此结束 shell 并回 CLSE，进而唤醒 waitFor()。
+             * ADB channels have no TCP-style half-close semantics. CLSE means "this side will send
+             * no more data"; the server ends the shell and replies with CLSE, which wakes waitFor().
              */
             override fun close() {
                 if (closed) return
@@ -665,12 +724,12 @@ object AdbWirelessController : ShellExecutor {
         }
     }
 
-    /** 全局 reader 分发 WRTE 前调用：注册通道。 */
+    /** Register a channel before the global reader dispatches WRTE. */
     private fun registerProcess(remoteId: Int, process: AdbProcess) {
         synchronized(activeProcesses) { activeProcesses[remoteId] = process }
     }
 
-    /** destroy / CLSE 时调用：移除通道。 */
+    /** Remove a channel on destroy / CLSE. */
     private fun unregisterProcess(remoteId: Int) {
         synchronized(activeProcesses) { activeProcesses.remove(remoteId) }
     }

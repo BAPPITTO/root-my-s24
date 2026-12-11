@@ -1,31 +1,31 @@
 <?php
 /**
- * RootMyS24 仓库统计（数据来自 GitHub 公开 API，服务器无需保存任何凭据）
+ * RootMyS24 repository statistics (data from the public GitHub API; no credentials are stored on the server)
  *
- *   repo.php?format=json       聚合数据（JSON）
- *   repo.php?svg=overview      仓库概览（Stars / Forks / 下载 / Commits / Issues / PR）
- *   repo.php?svg=stars         Star 增长历史（累计曲线）
- *   repo.php?svg=activity      Issue / PR 历史（累计曲线）
- *   repo.php?svg=downloads     Release 下载量（条形图）
+ *   repo.php?format=json       aggregated data (JSON)
+ *   repo.php?svg=overview      repository overview (Stars / Forks / downloads / Commits / Issues / PRs)
+ *   repo.php?svg=stars         Star growth history (cumulative curve)
+ *   repo.php?svg=activity      Issue / PR history (cumulative curve)
+ *   repo.php?svg=downloads     Release downloads (bar chart)
  *
- * Star 历史的取数方式：GitHub 现已要求鉴权才能读取 stargazers 时间戳，
- * 但仓库 events 流（无需鉴权）包含 WatchEvent 加星事件；每次刷新把新事件
- * 并入本地存档（data/stars.json）累积保存，历史部分由部署时一次性导入的
- * 种子文件（data/stars_seed.json，公开数据）补齐。
- * README 用 <img src="…repo.php?svg=stars"> 引用：GitHub 不执行 JS，
- * 但会经 Camo 代理图片，由服务器动态出 SVG 是唯一能自动更新的做法。
+ * Star history data: GitHub now requires authentication to read stargazer timestamps,
+ * but the repository events stream (which needs no authentication) includes WatchEvents for stars.
+ * Each refresh merges new events into the local archive (data/stars.json); history is supplemented
+ * by the seed file (data/stars_seed.json, public data) imported once at deployment.
+ * The README embeds it with <img src="…repo.php?svg=stars">. GitHub does not run JavaScript,
+ * but proxies images through Camo, so server-generated SVGs are the only way to update automatically.
  */
 declare(strict_types=1);
 
-const REPO = 'NanoTurtle1145/root-my-s24';
+const REPO = 'BAPPITTO/root-my-s24';
 const API_BASE = 'https://api.github.com/repos/' . REPO;
 const DATA_DIR = __DIR__ . '/data';
-const CACHE_TTL = 1800; // 30 分钟：未鉴权配额 60 次/时，一个刷新周期约 8 次请求
+const CACHE_TTL = 1800; // 30 minutes: unauthenticated quota is 60 requests/hour; one refresh cycle uses about 8 requests.
 
-const MUTED = '#8b949e';   // GitHub 的灰，明暗两种主题下都能看
+const MUTED = '#8b949e';   // GitHub gray, visible in both light and dark themes.
 const BAR = '#3b82f6';
 
-// ── 基础工具 ─────────────────────────────────────────────────────
+// ── Basic utilities ───────────────────────────────────────────────
 
 function data_dir(): string
 {
@@ -51,7 +51,7 @@ function r1(float $v): string
     return (string)round($v, 1);
 }
 
-/** 粗略文本宽度（CJK 按全宽计），用于图例排版。 */
+/** Approximate text width (CJK characters count as full-width), for legend layout. */
 function text_width(string $s, float $size): float
 {
     $cjk = (int)preg_match_all('/[\x{2E80}-\x{9FFF}\x{FF00}-\x{FFEF}]/u', $s);
@@ -59,9 +59,9 @@ function text_width(string $s, float $size): float
     return $cjk * $size + ($n - $cjk) * $size * 0.62;
 }
 
-// ── GitHub 取数 ──────────────────────────────────────────────────
+// ── Fetch GitHub data ─────────────────────────────────────────────
 
-/** GET 一个 JSON；失败返回 null。 */
+/** GET JSON; return null on failure. */
 function gh_json(string $url): ?array
 {
     $ch = curl_init($url);
@@ -83,7 +83,7 @@ function gh_json(string $url): ?array
     return is_array($j) ? $j : null;
 }
 
-/** 逐页拉取列表。$stopShort=false 时即使某页不满也继续下一页（events 流的页大小不规律）。 */
+/** Fetch a list page by page. With $stopShort=false, keep going even when a page is short (event page sizes vary). */
 function gh_list(string $path, int $maxPages = 3, bool $stopShort = true): ?array
 {
     $all = [];
@@ -98,7 +98,7 @@ function gh_list(string $path, int $maxPages = 3, bool $stopShort = true): ?arra
     return $all;
 }
 
-/** 用 Link 头统计列表总数，不取内容。 */
+/** Count a list using the Link header without fetching its contents. */
 function gh_count(string $path): ?int
 {
     $ch = curl_init(API_BASE . $path);
@@ -127,15 +127,15 @@ function gh_count(string $path): ?int
     return is_array($body) ? count($body) : null;
 }
 
-// ── 刷新与聚合 ───────────────────────────────────────────────────
+// ── Refresh and aggregate ─────────────────────────────────────────
 
-/** 拉取全部数据；失败的单项保留旧值。返回更新后的缓存数组。 */
+/** Fetch all data; keep the old value for failed items. Return the updated cache array. */
 function repo_refresh(array $store): array
 {
     $dir = data_dir();
     $ok = false;
 
-    // 基础信息
+    // Basic information
     $repo = gh_json(API_BASE);
     if ($repo !== null) {
         $store['repo'] = [
@@ -149,7 +149,7 @@ function repo_refresh(array $store): array
         $ok = true;
     }
 
-    // Issue（含 PR，需过滤）与 PR
+    // Issues (including PRs, which must be filtered out) and PRs
     $issues = gh_list('/issues?state=all&sort=created&direction=asc');
     if ($issues !== null) {
         $rows = [];
@@ -177,7 +177,7 @@ function repo_refresh(array $store): array
         $ok = true;
     }
 
-    // Releases（下载量按资产求和）
+    // Releases (sum downloads across assets)
     $releases = gh_list('/releases?sort=published&direction=asc');
     if ($releases !== null) {
         $rows = [];
@@ -194,13 +194,13 @@ function repo_refresh(array $store): array
         $ok = true;
     }
 
-    // 计数
+    // Counts
     $commits = gh_count('/commits?per_page=1');
     if ($commits !== null) { $store['commits'] = $commits; $ok = true; }
     $contributors = gh_count('/contributors?per_page=1');
     if ($contributors !== null) { $store['contributors'] = $contributors; $ok = true; }
 
-    // Star 历史：种子 + 本地存档 + events 流（WatchEvent）合并去重
+    // Star history: merge and deduplicate the seed, local archive, and events stream (WatchEvents)
     $known = [];
     $seed = read_json_file($dir . '/stars_seed.json');
     foreach ($seed as $e) {
@@ -227,7 +227,7 @@ function repo_refresh(array $store): array
     return $store;
 }
 
-/** 读缓存，过期则刷新。 */
+/** Read the cache and refresh it when expired. */
 function repo_data(): array
 {
     $dir = data_dir();
@@ -242,7 +242,7 @@ function repo_data(): array
     return $cache;
 }
 
-// ── SVG 绘制（与 stats.php 同一视觉语言）──────────────────────────
+// ── SVG rendering (same visual style as stats.php) ────────────────
 
 function svg_open(int $w, int $h, string $title): string
 {
@@ -262,11 +262,11 @@ function svg_placeholder(string $title): string
     $h = 120;
     return svg_open($w, $h, $title) . svg_title($title)
         . '<text x="0" y="64" font-family="ui-sans-serif,system-ui,sans-serif" font-size="14" fill="' . MUTED . '">'
-        . htmlspecialchars('数据正在初始化，或 GitHub API 暂时不可用；服务器会自动重试。')
+        . htmlspecialchars('Data is initializing, or the GitHub API is temporarily unavailable; the server will retry automatically.')
         . '</text></svg>';
 }
 
-/** shields.io 同款 flat-square 徽章（自渲染：shields 的 GitHub 动态徽章依赖其令牌池，容易失效） */
+/** flat-square badge in the style of shields.io (rendered locally because Shields' dynamic GitHub badges rely on a token pool that can fail). */
 function svg_badge(string $label, string $value, string $color = '#1E88E5'): string
 {
     $lw = (int)round(mb_strlen($label) * 5.8 + 10);
@@ -294,7 +294,7 @@ function svg_badge(string $label, string $value, string $color = '#1E88E5'): str
 function svg_overview(array $d): string
 {
     $repo = $d['repo'] ?? null;
-    if ($repo === null) { return svg_placeholder('RootMyS24 仓库概览'); }
+    if ($repo === null) { return svg_placeholder('RootMyS24 repository overview'); }
 
     $issues = $d['issues'] ?? [];
     $pulls = $d['pulls'] ?? [];
@@ -306,14 +306,14 @@ function svg_overview(array $d): string
     foreach (($d['releases'] ?? []) as $r) { $dlTotal += (int)$r['dl']; }
 
     $cards = [
-        ['Stars（GitHub 星标）', (string)$repo['stars']],
-        ['Forks（派生）', (string)$repo['forks']],
-        ['Release 下载总数', number_format($dlTotal)],
-        ['Commits（主分支）', (string)($d['commits'] ?? '—')],
-        ['Contributors（贡献者）', (string)($d['contributors'] ?? '—')],
-        ['Watchers（关注）', (string)$repo['watchers']],
-        ['Issues（开放 / 总数）', $openIssues . ' / ' . count($issues)],
-        ['Pull Requests（合并 / 总数）', $merged . ' / ' . count($pulls)],
+        ['Stars (GitHub)', (string)$repo['stars']],
+        ['Forks', (string)$repo['forks']],
+        ['Total Release downloads', number_format($dlTotal)],
+        ['Commits (default branch)', (string)($d['commits'] ?? '—')],
+        ['Contributors', (string)($d['contributors'] ?? '—')],
+        ['Watchers', (string)$repo['watchers']],
+        ['Issues (open / total)', $openIssues . ' / ' . count($issues)],
+        ['Pull Requests (merged / total)', $merged . ' / ' . count($pulls)],
     ];
 
     $w = 880;
@@ -324,7 +324,7 @@ function svg_overview(array $d): string
     $rowGap = 14;
     $h = $rowTop + 2 * $cardH + $rowGap + 48;
 
-    $title = 'RootMyS24 仓库概览（数据来自 GitHub 公开 API，约每 30 分钟自动刷新）';
+    $title = 'RootMyS24 repository overview (data from the public GitHub API; refreshed about every 30 minutes)';
     $out = svg_open($w, $h, $title) . svg_title($title);
 
     foreach ($cards as $idx => [$k, $v]) {
@@ -338,12 +338,12 @@ function svg_overview(array $d): string
     }
 
     $out .= '<text x="0" y="' . ($h - 14) . '" font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" fill="' . MUTED . '">'
-        . htmlspecialchars('统计范围：' . REPO . ' · 仅仓库公开指标')
+        . htmlspecialchars('Scope: ' . REPO . ' · public repository metrics only')
         . '</text>';
     return $out . '</svg>';
 }
 
-/** 生成累计台阶折线的数据点：[起点,0] + 每个事件一段。$startAtFirst=true 时从首个事件处起步，画布更干净。 */
+/** Generate cumulative step-line points: [origin, 0] plus a segment per event. With $startAtFirst=true, begin at the first event for a cleaner chart. */
 function cumulative_points(array $times, int $t0, bool $startAtFirst = false): array
 {
     $ts = [];
@@ -371,7 +371,7 @@ function step_path(array $pts, callable $x, callable $y): string
     return $d;
 }
 
-/** 坐标轴：网格线 + y 标签，外加 x 轴三个日期。 */
+/** Draw axes: grid lines and y labels, plus three dates on the x-axis. */
 function axes(array $grid, callable $y, int $L, int $R, int $H, int $t0, int $t1, callable $x): string
 {
     $out = '';
@@ -392,7 +392,7 @@ function svg_stars(array $d): string
 {
     $list = $d['starsHistory'] ?? [];
     $n = count($list);
-    $title = 'RootMyS24 Star 增长历史（累计 ' . $n . '）';
+    $title = 'RootMyS24 Star growth history (total ' . $n . ')';
     if ($n === 0) { return svg_placeholder($title); }
 
     $w = 880;
@@ -427,9 +427,9 @@ function svg_activity(array $d): string
 {
     $issues = $d['issues'] ?? [];
     $pulls = $d['pulls'] ?? [];
-    if (!$issues && !$pulls) { return svg_placeholder('RootMyS24 Issue / PR 历史'); }
+    if (!$issues && !$pulls) { return svg_placeholder('RootMyS24 Issue / PR history'); }
 
-    $labels = ['Issues 开启', 'Issues 关闭', 'PR 创建', 'PR 合并'];
+    $labels = ['Issues opened', 'Issues closed', 'PRs created', 'PRs merged'];
     $colors = ['#3b82f6', '#22c55e', '#a855f7', '#f59e0b'];
     $seriesTimes = [
         array_column($issues, 'c'),
@@ -454,7 +454,7 @@ function svg_activity(array $d): string
     $x = static fn(int $ts): float => $L + ($ts - $t0) / $span * ($R - $L);
     $y = static fn(float $v): float => $B - $v / $maxN * ($B - $T);
 
-    $title = 'RootMyS24 Issue / PR 历史（累计）';
+    $title = 'RootMyS24 Issue / PR history (cumulative)';
     $out = svg_open($w, $h, $title) . svg_title($title);
     $out .= axes([0, (int)floor($maxN / 2), $maxN], $y, $L, $R, $h, $t0, $t1, $x);
 
@@ -464,7 +464,7 @@ function svg_activity(array $d): string
         $out .= '<path d="' . step_path($pts, $x, $y) . '" fill="none" stroke="' . $colors[$k] . '" stroke-width="2" stroke-linejoin="round"/>';
     }
 
-    // 图例（含最终计数）
+    // Legend (including final counts).
     $lx = 0;
     $ly = 42;
     $font = 'font-family="ui-sans-serif,system-ui,sans-serif" font-size="12" fill="' . MUTED . '"';
@@ -487,8 +487,8 @@ function svg_downloads(array $d): string
     $rows = array_values(array_filter($all, static fn(array $r): bool => (int)$r['dl'] > 0));
     usort($rows, static fn(array $a, array $b): int => $b['dl'] <=> $a['dl']);
     $rows = array_slice($rows, 0, 12);
-    $title = 'RootMyS24 Release 下载量（下载最多的 ' . count($rows) . ' 个版本，总计 ' . number_format($total) . ' 次）';
-    if (!$rows) { return svg_placeholder('RootMyS24 Release 下载量'); }
+    $title = 'RootMyS24 Release downloads (top ' . count($rows) . ' versions, ' . number_format($total) . ' total)';
+    if (!$rows) { return svg_placeholder('RootMyS24 Release downloads'); }
 
     $rowH = 26;
     $top = 46;
@@ -514,7 +514,7 @@ function svg_downloads(array $d): string
     return $out . '</svg>';
 }
 
-// ── 输出 ─────────────────────────────────────────────────────────
+// ── Output ────────────────────────────────────────────────────────
 
 $data = repo_data();
 header('Cache-Control: public, max-age=300');
@@ -525,7 +525,7 @@ if (($_GET['format'] ?? '') === 'json') {
     exit;
 }
 
-// 徽章：?badge=stars / ?badge=downloads（README 顶部徽章行用）
+// Badges: ?badge=stars / ?badge=downloads (used in the README's badge row)
 $badge = (string)($_GET['badge'] ?? '');
 if ($badge !== '') {
     header('Content-Type: image/svg+xml; charset=utf-8');

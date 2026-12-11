@@ -1,57 +1,57 @@
-# SM-S721B（Galaxy S24 FE）98260 载荷定标
+# SM-S721B (Galaxy S24 FE) 98260 Payload Calibration
 
-> 状态：**静态定标完成，待真机验证**（issue #49）。载荷已随 alpha 渠道发布。
+> Status: **Static calibration complete, awaiting real-device verification** (issue #49). The payload has been released in the alpha channel.
 
-## 目标
+## Target
 
-| 项 | 值 |
+| Item | Value |
 |---|---|
-| 机型 | SM-S721B（Galaxy S24 FE，`r12s`，Exynos 2400e，OXM） |
-| 固件 | `S721BXXUEEZIF`（One UI 9.0 / Android 17，安全补丁 2026-09-05） |
-| 内核 | `6.1.162-android14-11`（**无** `-<build>-ab<suffix>` 后缀），2026-09-19 构建 |
-| 载荷 | 引擎 98260（posix-cpu-timers UAF）；CVE 在 6.1.191 才修，本内核仍存在 |
+| Model | SM-S721B (Galaxy S24 FE, `r12s`, Exynos 2400e, OXM) |
+| Firmware | `S721BXXUEEZIF` (One UI 9.0 / Android 17, security patch 2026-09-05) |
+| Kernel | `6.1.162-android14-11` (**without** the `-<build>-ab<suffix>` suffix), built 2026-09-19 |
+| Payload | Engine 98260 (posix-cpu-timers UAF); the CVE was fixed only in 6.1.191, so it remains present in this kernel |
 
-## 关键结论
+## Key Findings
 
-1. **不能套用 S24 载荷**：S24 的 kernel release 是
-   `6.1.162-android14-11-34343818-abS9280ZHS6EZJ1`，FE 是 `6.1.162-android14-11`，
-   是另一份内核（此前 S721B 用 GhostLock 载荷的尝试都是 `failed@stage3`）。
-2. **结构体布局与 EZIF 完全一致**：把两份内核的 BTF 逐字段 diff，
+1. **S24 payload cannot be reused**: the S24 kernel release is
+   `6.1.162-android14-11-34343818-abS9280ZHS6EZJ1`; the FE kernel is `6.1.162-android14-11`,
+   and is a different kernel (previous attempts to use the GhostLock payload on S721B all ended in `failed@stage3`).
+2. **Structure layouts exactly match EZIF**: field-by-field diffing the BTF of both kernels shows that
    `k_itimer / cred / task_struct / pipe_inode_info / pipe_buffer / work_struct /
    pool_workqueue / workqueue_struct / worker_pool / posix_cputimers / signal_struct /
-   page / user_struct / ucounts / user_namespace` 的大小与成员偏移**全部相同**。
-   因此只需要替换 per-build 的**符号地址**与 3 个 `kmem_cache_alloc` 调用点。
+   page / user_struct / ucounts / user_namespace` have **identical sizes and member offsets**.
+   Therefore, only the per-build **symbol addresses** and 3 `kmem_cache_alloc` call sites need to be replaced.
 
-## 定标方法（已在 EZIF 上回放验证）
+## Calibration Method (replayed and verified on EZIF)
 
-1. `unpack_bootimg` 取 `kernel`（ARM64 Image）；
-2. `vmlinux-to-elf` 从 kallsyms 还原符号（r12s：115,698 个符号，base `0xffffffc008000000`）；
-3. 内核 Image 内定位 BTF（magic `0x9feb`，`__start_BTF`/`__stop_BTF`），解析结构体；
-4. 反汇编取 `kmem_cache_alloc*` 调用的**返回地址**作为 site：
-   | 对象 | 函数 | call | site |
+1. Use `unpack_bootimg` to extract `kernel` (ARM64 Image);
+2. Use `vmlinux-to-elf` to recover symbols from kallsyms (r12s: 115,698 symbols, base `0xffffffc008000000`);
+3. Locate BTF in the kernel Image (magic `0x9feb`, `__start_BTF`/`__stop_BTF`) and parse structures;
+4. Disassemble and use the **return addresses** of `kmem_cache_alloc*` calls as sites:
+   | Object | Function | call | site |
    |---|---|---|---|
    | `k_itimer` | `do_timer_create` | +0xa4 | **do_timer_create+0xa8 = `0xffffffc008194fe0`** |
    | `cred` | `prepare_creds` | +0x1c | **prepare_creds+0x20 = `0xffffffc0080e5e70`** |
    | `task_struct` | `dup_task_struct` | +0x50 | **dup_task_struct+0x54 = `0xffffffc0080acb7c`** |
-5. 其余符号直接来自 kallsyms（`selinux_state`、`panic_on_warn`、`kdp_enable`、
+5. The remaining symbols come directly from kallsyms (`selinux_state`, `panic_on_warn`, `kdp_enable`,
    `system_unbound_wq`、`call_usermodehelper_exec_work`、`anon_pipe_buf_ops`、
    `creds_fast_hash`、`root_user`、`init_user_ns`、`init_ucounts`、`init_groups`）。
 
-> 用同一套脚本对 EZIF 内核重算，得到 `…193940 / …0e5308 / …0ac27c`，
-> 与现有 EZIF 载荷里的常量**完全一致**，说明方法没有偏差。
+> Recalculating the EZIF kernel with the same scripts yields `…193940 / …0e5308 / …0ac27c`,
+> **exactly matching** the constants in the existing EZIF payload, confirming the method.
 
-完整常量表见 `app/src/main/cpp/targets/S721BXXUEEZIF/offsets.h`。
+See `app/src/main/cpp/targets/S721BXXUEEZIF/offsets.h` for the complete constants table.
 
-## 产物
+## Artifacts
 
 - `app/src/main/assets/samtimer/targets/S721BXXUEEZIF/libtimer`
-  （static aarch64 ELF，NDK r29 / API 34，2,337,456 B）
-- 复用公共 `samtimer/uhexec`、`umh_action*.sh`、`ksud-32525`
+  (static aarch64 ELF, NDK r29 / API 34, 2,337,456 B)
+- Reuses the shared `samtimer/uhexec`, `umh_action*.sh`, and `ksud-32525`
 
-## 待验证清单
+## Verification Checklist
 
-- [ ] alpha 包能否在该机型上 staging 并跑通 `libtimer umhpipe`
-- [ ] `KERNELSU_LIVE` 与 `su` 是否正常
-- [ ] 需确认 `CRED_ALLOC_KDP`（0xd0，KDP 专用 cred slab）是否与该内核一致
-      —— 该值来自 EZIF 经验，若不符会在 KDP 凭据安装阶段打印失败
-- [ ] 失败时抓运行日志编号，比较 stage 输出定位是哪个常量偏了
+- [ ] Confirm whether the alpha package can stage and run `libtimer umhpipe` successfully on this model
+- [ ] Confirm whether `KERNELSU_LIVE` and `su` work correctly
+- [ ] Confirm whether `CRED_ALLOC_KDP` (0xd0, KDP-specific cred slab) matches this kernel
+      — this value comes from EZIF experience; if it differs, failure will be logged during KDP credential installation
+- [ ] If it fails, capture the runtime log ID and compare stage output to locate the incorrect constant

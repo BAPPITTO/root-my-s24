@@ -49,11 +49,13 @@ import cn.nanoturtle.rootmys9280.manager.rootmy.OnboardingPrefs
 import cn.nanoturtle.rootmys9280.manager.ui.screens.wiki.WikiContent
 
 /**
- * 首次启动引导：必读指南 → 通知权限 → 运行日志共享方式。
+ * First-launch onboarding: required guide -> notification permission -> run-log sharing preference.
  *
- * 只有第一次打开应用时出现（[OnboardingPrefs.isDone] 为 false），三件事做完就写标记不再打扰。
- * 三页的内容都有别处可改：指南在「关于」页随时能再读，日志共享在「设置 → 隐私」里能改，
- * 通知权限走系统设置——引导只负责"第一次一定看到"，不制造只能在这里做的选择。
+ * Appears only on the first app launch ([OnboardingPrefs.isDone] is false); once all three steps
+ * are complete, persist the flag and do not show it again.
+ * Each setting can be changed elsewhere: reread the guide from About, change log sharing under
+ * Settings -> Privacy, and manage notification permission in system settings. Onboarding ensures
+ * these are seen once, without creating choices that can only be made here.
  */
 @Composable
 fun OnboardingScreen(onFinished: () -> Unit) {
@@ -61,7 +63,8 @@ fun OnboardingScreen(onFinished: () -> Unit) {
     var step by remember { mutableIntStateOf(0) }
     var logSharing by remember { mutableStateOf(OnboardingPrefs.logSharing(context)) }
 
-    // Android 13 以下没有运行时通知权限；已授予过的也不再问，两种情况都直接跳过这一页。
+    // Android 13 and lower have no runtime notification permission; if already granted, do not
+    // ask again. Skip this page in either case.
     val needsNotification =
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
@@ -74,16 +77,17 @@ fun OnboardingScreen(onFinished: () -> Unit) {
         }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
-        // 引导页渲染在 NavigationSuiteScaffold 之外，因此要自己让开系统栏：
-        // 应用是 edge-to-edge 的，三大金刚键的导航栏会盖住底部按钮，
-        // 点击会被系统导航栏吃掉（手势导航下则是被手势条挡住的观感问题）。
+        // Onboarding is rendered outside NavigationSuiteScaffold, so it must handle system bars:
+        // the app is edge-to-edge, and the three-button navigation bar can cover the bottom button,
+        // consuming taps (with gesture navigation, the gesture bar also visually overlaps it).
         Box(
             Modifier
                 .fillMaxSize()
                 .windowInsetsPadding(WindowInsets.safeDrawing)
         ) {
             when (step) {
-                // 第 1 步：必读指南。读完点按钮才放行，避免用户不知道临时 root 的性质就去安装 LKM。
+                // Step 1: required guide. Continue only after the user reads it, so they understand
+                // the nature of temporary root before installing an LKM.
                 0 -> {
                     Column(Modifier.fillMaxSize()) {
                         Column(
@@ -103,7 +107,8 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                         )
                     }
                 }
-                // 第 2 步：通知权限。Root 过程中会自动熄屏，结果只能靠通知传达。
+                // Step 2: notification permission. The screen turns off automatically during root,
+                // so notifications are the only way to report the result.
                 1 -> {
                     OnboardingPage(
                         icon = { Icon(Icons.Rounded.Notifications, contentDescription = null) },
@@ -134,7 +139,8 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                         },
                     )
                 }
-                // 第 3 步：日志共享方式。默认「每次询问」，需要用户主动选「始终」才会自动上传。
+                // Step 3: log-sharing preference. Default to "Ask every time"; uploads are automatic
+                // only if the user explicitly chooses "Always".
                 else -> {
                     OnboardingPage(
                         icon = { Icon(Icons.Rounded.CloudUpload, contentDescription = null) },
@@ -171,7 +177,7 @@ fun OnboardingScreen(onFinished: () -> Unit) {
     }
 }
 
-/** 三页共用的页面骨架：图标 + 标题 + 正文 + 底部按钮区（正文区可换成自定义内容）。 */
+/** Shared page skeleton: icon + title + body + bottom button area (body can be custom content). */
 @Composable
 private fun OnboardingPage(
     icon: @Composable () -> Unit,
@@ -220,7 +226,7 @@ private fun OnboardingPage(
     }
 }
 
-/** 底部固定按钮区：始终贴在屏幕下方，正文再长也不会把按钮顶走。 */
+/** Fixed bottom button area: stays at the bottom of the screen regardless of body length. */
 @Composable
 private fun OnboardingFooter(
     primary: String? = null,
@@ -238,7 +244,7 @@ private fun OnboardingFooter(
     }
 }
 
-/** 日志共享的一个单选项：标题 + 说明 + 单选圆点。 */
+/** One log-sharing radio option: title + description + radio button. */
 @Composable
 private fun LogSharingRow(
     mode: LogSharing,
@@ -273,7 +279,7 @@ private fun LogSharingRow(
     }
 }
 
-/** 选项标题的资源 id（引导页与设置页共用，避免两处文案走样）。 */
+/** String resource ID for an option title (shared by onboarding and Settings to keep wording consistent). */
 fun logSharingLabel(mode: LogSharing): Int =
     when (mode) {
         LogSharing.ALWAYS -> R.string.log_sharing_always
@@ -281,7 +287,7 @@ fun logSharingLabel(mode: LogSharing): Int =
         LogSharing.NEVER -> R.string.log_sharing_never
     }
 
-/** 选项说明的资源 id。 */
+/** String resource ID for an option description. */
 fun logSharingDescription(mode: LogSharing): Int =
     when (mode) {
         LogSharing.ALWAYS -> R.string.log_sharing_always_desc

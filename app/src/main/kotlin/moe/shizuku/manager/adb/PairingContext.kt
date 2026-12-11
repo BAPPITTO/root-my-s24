@@ -3,13 +3,13 @@ package moe.shizuku.manager.adb
 import android.util.Log
 
 /**
- * SPAKE2 配对上下文的 JNI 封装。
+ * JNI wrapper for the SPAKE2 pairing context.
  *
- * 注意：包名与类名必须保持 `moe.shizuku.manager.adb.PairingContext` ——
- * libadb.so 的 JNI_OnLoad 用 RegisterNatives 绑定到这个类，
- * 改包名会导致 System.loadLibrary("adb") 时 FindClass 失败。
+ * Note: the package and class name must remain `moe.shizuku.manager.adb.PairingContext`.
+ * JNI_OnLoad in libadb.so uses RegisterNatives to bind to this class; changing the package
+ * causes FindClass to fail during System.loadLibrary("adb").
  *
- * 协议实现来自 Shizuku（Apache-2.0），本文件为兼容移植。
+ * Protocol implementation is from Shizuku (Apache-2.0); this file is a compatibility port.
  */
 internal class PairingContext private constructor(private val nativePtr: Long) {
 
@@ -49,7 +49,7 @@ internal class PairingContext private constructor(private val nativePtr: Long) {
     }
 }
 
-/** 加载 libadb.so（含 SPAKE2 配对实现）。仅 arm64-v8a。 */
+/** Load libadb.so (includes SPAKE2 pairing implementation). arm64-v8a only. */
 fun loadAdbLibrary(): Boolean = try {
     System.loadLibrary("adb")
     Log.d("AdbPairClient", "libadb.so loaded")

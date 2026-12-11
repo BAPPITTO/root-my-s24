@@ -202,7 +202,8 @@ fun StatusHeader(
                                 modifier = brandModifier,
                             )
                             Spacer(Modifier.width(10.dp))
-                            // 状态文字也做成可点：与左侧徽章同一个回调（用户直觉上会去点「已激活」这几个字）。
+                            // Make the status text clickable too, using the same callback as the
+                            // badge on the left (users will naturally tap the "Activated" text).
                             val statusTextModifier =
                                 if (onOpenStatus == null) Modifier
                                 else

@@ -1,19 +1,19 @@
 <?php
 /**
- * RootMyS24 载荷状态接口（讨论区同目录的 rms24_api/）
+ * RootMyS24 payload status API (in the same rms24_api/ directory as the forum)
  *
- * 给 App 的机型选择页用，解决两件事：
+ * Used by the App's device selection page to provide two things:
  *
- *   1. **「已实测」不再烧死在 APK 里**。改一次 `payloads.json`，所有已装 App 立刻看到新结论。
- *   2. **下发"这台固件能用哪些 KSU 驱动版本"**。内核 vermagic 必须对得上，只有服务端知道
- *      某个版本为哪些固件构建过；App 只负责列出来让用户选。
+ *   1. **"Verified" status is no longer fixed in the APK.** Edit `payloads.json` once and all installed Apps immediately see the new result.
+ *   2. **Provide the KSU driver versions available for this firmware.** Kernel vermagic must match;
+ *      only the server knows which firmware each version was built for. The App lists them for selection.
  *
- * 数据来源两部分：
- *   - `payloads.json`：人工维护的结论（tested / note / ksu 清单 / 该条目对应的构建码）
- *   - `run_logs`：真实运行日志里聚合出来的成功/失败次数与最近成功时间（窗口可配）
+ * Data comes from two sources:
+ *   - `payloads.json`: manually maintained results (tested / note / KSU list / corresponding build IDs)
+ *   - `run_logs`: aggregate success/failure counts and most recent success time from real run logs (configurable window)
  *
- * 数据库不可用时**照常返回配置**（只是没有统计）——这个接口挂了不该让机型页变空。
- * 未在 payloads.json 里出现的条目，App 会沿用包内内置值（tested=null 即"服务端不表态"）。
+ * **Return configuration as usual if the database is unavailable** (without statistics); a database outage should not leave the device page empty.
+ * For entries absent from payloads.json, the App uses its bundled value (tested=null means "no server verdict").
  */
 declare(strict_types=1);
 
@@ -35,7 +35,7 @@ if (!is_array($doc)) {
 $entries = (array)($doc['entries'] ?? []);
 $windowDays = max(1, min(365, (int)($doc['window_days'] ?? 60)));
 
-/** 聚合某个条目对应构建码的真实运行结果；拿不到数据库就返回空统计。 */
+/** Aggregate real run results for an entry's build ID; return empty statistics if the database is unavailable. */
 $stats = [];
 try {
     require_once __DIR__ . '/forum_db.php';
@@ -52,9 +52,9 @@ try {
             $suffix = str_replace('*', '', $pattern);
             $where = str_contains($pattern, '*') ? 'build_tag LIKE ?' : 'build_tag = ?';
             $arg = str_contains($pattern, '*') ? '%' . $suffix : $pattern;
-            // 口径与管理端一致：**只有真正进入过 exploit 的运行（tried=1）才算失败**。
-            // 没跑起来的那些（Shizuku 没就绪、推送失败等）不是漏洞利用失败，混进来会把
-            // 成功率压得毫无参考价值（DZH3 实测：151 条 succeeded=0 里只有 89 条 tried=1）。
+            // Match the admin dashboard: **only runs that reached the exploit (tried=1) count as failures**.
+            // Runs that never started (Shizuku not ready, push failure, etc.) are not exploit failures;
+            // including them would make the success rate meaningless (DZH3: only 89 of 151 succeeded=0 runs had tried=1).
             $st = $pdo->prepare(
                 'SELECT SUM(CASE WHEN succeeded = 1 THEN 1 ELSE 0 END) AS ok,
                         SUM(CASE WHEN succeeded = 0 AND tried = 1 THEN 1 ELSE 0 END) AS fail,
@@ -74,7 +74,7 @@ try {
         $stats[(string)$key] = ['ok' => $ok, 'fail' => $fail, 'lastOk' => substr($lastOk, 0, 10)];
     }
 } catch (Throwable $e) {
-    // 无数据库/表缺失：只出配置，App 侧没有统计行而已
+    // No database or table: return configuration only; the App will simply omit the statistics row.
     $stats = [];
 }
 
@@ -98,7 +98,7 @@ foreach ($entries as $key => $entry) {
             continue;
         }
         $asset = trim((string)($option['asset'] ?? ''));
-        // 资产名形状校验：App 侧还会再校验一次，这里先挡住明显不对的
+        // Validate the asset-name format; the App checks it again, but reject obvious mismatches here.
         if (!preg_match('/^ksud-[A-Za-z0-9._-]{1,60}$/', $asset)) {
             continue;
         }
@@ -107,7 +107,7 @@ foreach ($entries as $key => $entry) {
             'label' => trim((string)($option['label'] ?? '')) ?: $asset,
             'state' => trim((string)($option['state'] ?? '')) ?: 'candidate',
         ];
-        // 版本号是 App 侧"按版本选择"的依据；适用设备决定它会不会出现在选项里
+        // The App uses the version number for version selection; supported devices determine whether it appears as an option.
         $version = trim((string)($option['version'] ?? ''));
         if ($version !== '') {
             $item['version'] = $version;

@@ -7,15 +7,18 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * 运行日志的**本机存档**。
+ * **Local archive** for run logs.
  *
- * 之前日志只存在 ViewModel 的内存缓冲里：App 一杀、一重启就没了，用户反馈时也拿不到任何
- * 可引用的东西（服务器那边的链接只有我们自己看得到）。现在每轮运行结束都把本轮日志落盘，
- * 并给每条日志分配一个**短编号**（/ 取自 RUN-ID 尾部的毫秒时间戳 8 位，每轮唯一）：
+ * Previously, logs existed only in the ViewModel's memory buffer and disappeared when the app
+ * was killed or restarted, leaving users with nothing to reference in feedback (only we could
+ * access the server-side links). Now each run's log is saved to disk when the run finishes, and
+ * each log receives a **short ID** (the last 8 digits of the millisecond timestamp in RUN-ID,
+ * unique for each run):
  *
- * - 用户在「运行日志」页能看到编号并一键复制，反馈时只贴编号即可
- * - 我们自己也能按编号在服务端日志里精确定位（服务端同样记录 RUN-ID）
- * - 保留最近 [MAX_FILES] 条，自动清理最旧的
+ * - Users can see the ID on the "Run logs" page and copy it with one tap; they only need to
+ *   include the ID when sending feedback.
+ * - We can locate the corresponding server log by ID (the server also records RUN-ID).
+ * - Keep the most recent [MAX_FILES] entries and automatically remove the oldest.
  */
 object RunLogStore {
 
@@ -33,8 +36,9 @@ object RunLogStore {
     }
 
     /**
-     * RUN-ID 形如 `<installId 前 8 位>-<epoch millis>`，编号必须**每轮唯一**：
-     * 早先取前 8 位 → 同一安装的所有运行编号都一样；现在取尾部毫秒时间戳 8 位。
+     * RUN-ID has the form `<first 8 chars of installId>-<epoch millis>`. The short ID must be
+     * **unique for every run**: previously, taking the first 8 characters made every run from
+     * one installation share an ID; now the last 8 digits of the millisecond timestamp are used.
      */
     fun codeOf(runId: String): String =
         runId.filter { it.isLetterOrDigit() }.takeLast(8).lowercase().ifEmpty { "unknown" }
@@ -43,23 +47,23 @@ object RunLogStore {
         File(context.filesDir, DIR).apply { mkdirs() }
 
     /**
-     * 保存一轮日志。文件内容自带头部（编号 / 完整 RUN-ID / 时间 / 结果 / 版本），
-     * 就算用户只把这个 .log 文件发出来也能看懂。
+     * Save a run log. The file includes a header (ID / full RUN-ID / time / outcome / version)
+     * so it remains understandable even if the user shares only the .log file.
      */
     fun save(context: Context, runId: String, logText: String, outcome: String): Entry? =
         runCatching {
             val code = codeOf(runId)
             val now = System.currentTimeMillis()
-            // 同一个编号只保留一个文件：重复保存（手动再存一次）覆盖旧的
+            // Keep only one file per ID: saving again manually overwrites the previous one.
             val existing = dir(context).listFiles { f -> f.isFile && f.name.endsWith("_$code.log") }
                 ?.maxByOrNull { it.lastModified() }
             val file = existing ?: File(dir(context), "${now}_$code.log")
             val header = buildString {
-                appendLine("# RootMyS24 运行日志")
-                appendLine("# 日志编号: $code")
+                appendLine("# RootMyS24 Run Log")
+                appendLine("# Log ID: $code")
                 appendLine("# RUN-ID: $runId")
-                appendLine("# 保存时间: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(now))}")
-                appendLine("# 结果: $outcome")
+                appendLine("# Saved at: ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.getDefault()).format(Date(now))}")
+                appendLine("# Outcome: $outcome")
                 appendLine("# " + "-".repeat(60))
             }
             file.writeText(header + logText)
@@ -76,7 +80,13 @@ object RunLogStore {
                 .distinctBy { f -> f.name.substringAfterLast('_').removeSuffix(".log") }
                 .mapNotNull { f ->
                     val outcome = f.useLines { lines ->
-                        lines.firstOrNull { it.startsWith("# 结果: ") }?.removePrefix("# 结果: ")
+                        lines.firstNotNullOfOrNull { line ->
+                            when {
+                                line.startsWith("# Outcome: ") -> line.removePrefix("# Outcome: ")
+                                line.startsWith("# \u7ed3\u679c: ") -> line.removePrefix("# \u7ed3\u679c: ")
+                                else -> null
+                            }
+                        }
                     } ?: "?"
                     Entry(f.name.substringAfterLast('_').removeSuffix(".log"), f.lastModified(), outcome, f)
                 }

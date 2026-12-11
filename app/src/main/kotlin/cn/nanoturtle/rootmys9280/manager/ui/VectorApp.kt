@@ -50,8 +50,10 @@ import cn.nanoturtle.rootmys9280.manager.rootmy.OnboardingPrefs
 fun VectorApp() {
     val navigator = rememberNavigator()
 
-    // 首次启动先走引导（必读指南 / 通知权限 / 日志共享），做完写标记就不再出现。
-    // 放在最外层整体替换，而不是塞进导航栈：引导期间不该有底部栏，也不该能被返回键绕过。
+    // Show onboarding on first launch (required guide / notification permission / log sharing);
+    // persist completion so it does not appear again.
+    // Replace the outer content instead of adding it to the navigation stack: onboarding has
+    // no bottom bar and must not be bypassed with the Back button.
     val context = androidx.compose.ui.platform.LocalContext.current
     var onboardingDone by remember { mutableStateOf(OnboardingPrefs.isDone(context)) }
     if (!onboardingDone) {
@@ -137,7 +139,7 @@ private fun EntryProviderScope<NavKey>.registerRoutes(navigator: Navigator) {
                 navigator.go(cn.nanoturtle.rootmys9280.manager.ui.navigation.Announcements)
             },
             onOpenFirmwareSelect = {
-                // 启动独立版本选择 Activity
+                // Launch the standalone version-selection Activity.
                 ctx.startActivity(
                     android.content.Intent(
                         ctx,
@@ -173,7 +175,8 @@ private fun EntryProviderScope<NavKey>.registerRoutes(navigator: Navigator) {
             onOpenPrivacy = { navigator.go(cn.nanoturtle.rootmys9280.manager.ui.navigation.Privacy) },
             onOpenUrl = { url -> navigator.go(cn.nanoturtle.rootmys9280.manager.ui.navigation.Web(url)) },
             onOpenForumUrl = { url ->
-                // 带票据的讨论区地址；票据短期有效，过期后 App 会重新换一张
+                // Forum URL with a ticket; tickets are short-lived and the app obtains a new
+                // one after expiration.
                 navigator.go(cn.nanoturtle.rootmys9280.manager.ui.navigation.Web(url))
             },
             onOpenDonate = { navigator.go(cn.nanoturtle.rootmys9280.manager.ui.navigation.Donate) },

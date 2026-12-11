@@ -13,23 +13,28 @@ import okhttp3.Request
 import org.json.JSONObject
 
 /**
- * 检查并获取应用更新。
+ * Check for and download app updates.
  *
- * 走**项目自建服务器**而不是 GitHub：国内访问 GitHub Releases 经常失败或极慢，
- * 而服务器本来就在收集运行日志，顺手做分发最省事（`update.php` 返回版本清单，
- * APK 放在 `rms24_api/dl/`）。GitHub 作为镜像保留在清单里，云端不可用时还能兜底。
+ * Uses the **project's own server** rather than GitHub: GitHub Releases is often inaccessible
+ * or very slow in China, and the server already collects run logs, so it is convenient to use it
+ * for distribution (`update.php` returns the version manifest; APKs are in `rms24_api/dl/`).
+ * GitHub remains as a mirror in the manifest as a fallback if the server is unavailable.
  *
- * ## 这一版修掉的两个真 bug（2026-09-27）
+ * ## Two actual bugs fixed in this version (2026-09-27)
  *
- * 1. **固定目标文件名 ⇒ 第二次下载必然失败**：`setDestinationInExternalPublicDir` 指向已存在的
- *    文件时，DownloadManager 会让任务以 `ERROR_FILE_ALREADY_EXISTS` 结束；而调用处把 enqueue
- *    的异常吞掉了，界面一直显示"下载中"，用户看到的就是"点了没反应、再点也没反应"。
- *    → 改为每次目标文件名带唯一后缀。
- * 2. **完成回调绑在界面生命周期上**：`ACTION_DOWNLOAD_COMPLETE` 的接收器只在该页面处于组合中
- *    时有效，离开设置页就收不到 ⇒ 下载成功也没有安装弹窗。
- *    → 下载 id 与期望 sha256 落盘，任何一次回到前台都能用 `consumeIfFinished()` 查真实状态收尾。
+ * 1. **A fixed destination filename makes every second download fail**: when
+ *    `setDestinationInExternalPublicDir` points to an existing file, DownloadManager ends the
+ *    task with `ERROR_FILE_ALREADY_EXISTS`. The caller swallowed the enqueue exception, so the
+ *    UI kept showing "Downloading" and users saw no response no matter how many times they tapped.
+ *    -> Add a unique suffix to each destination filename.
+ * 2. **Completion callback tied to the UI lifecycle**: the `ACTION_DOWNLOAD_COMPLETE` receiver
+ *    worked only while that page was composed; leaving Settings meant the callback was missed,
+ *    so no install prompt appeared even after a successful download.
+ *    -> Persist the download ID and expected SHA-256; on any return to the foreground,
+ *    `consumeIfFinished()` checks the actual status and completes the flow.
  *
- * 另外补上了清单里本来就给了、却一直没用的 **sha256 校验**：装之前先验，避免中间被替换。
+ * Also added the **SHA-256 verification** already provided in the manifest but never used:
+ * verify before installing to detect replacement during download.
  */
 object UpdateChecker {
 
@@ -39,7 +44,7 @@ object UpdateChecker {
     private const val PENDING_ID = "download_id"
     private const val PENDING_SHA = "expected_sha256"
 
-    /** 一次检查的结果。 */
+    /** Result of one update check. */
     data class Release(
         val versionName: String,
         val versionCode: Int,
@@ -48,22 +53,23 @@ object UpdateChecker {
         val notes: String,
         val url: String,
         val mirror: String,
-        /** 服务端实际按哪个系列返回的（`all` 表示回退到了全量包）。 */
+        /** Series returned by the server (`all` means it fell back to the full package). */
         val series: String = "",
     )
 
-    /** 下载收尾的判定结果；由调用方决定怎么提示。 */
+    /** Download completion result; the caller decides how to notify the user. */
     sealed interface Completion {
-        /** 还在下 / 没有待收尾的任务：什么都不用做。 */
+        /** Still downloading / no pending completion: nothing to do. */
         object None : Completion
 
-        /** 下载完成且校验通过，可以拉起安装器（安装要在主线程调用 [install]）。 */
+        /** Download completed and verification passed; the installer can be launched
+         * ([install] must be called on the main thread). */
         data class Ready(val id: Long, val uri: Uri) : Completion
 
-        /** 下载失败。[hint] 是一个短英文标记，供调用方套进本地化文案。 */
+        /** Download failed. [hint] is a short English marker for the caller to use in localized text. */
         data class Failed(val code: Int, val hint: String) : Completion
 
-        /** 下载完成但 sha256 对不上——不要安装。 */
+        /** Download completed but the SHA-256 did not match—do not install. */
         object ShaMismatch : Completion
     }
 
@@ -74,7 +80,7 @@ object UpdateChecker {
             .build()
     }
 
-    /** 当前安装的 versionCode。 */
+    /** versionCode of the current installation. */
     fun currentVersionCode(context: Context): Int =
         runCatching {
                 val info = context.packageManager.getPackageInfo(context.packageName, 0)
@@ -86,20 +92,21 @@ object UpdateChecker {
             }
             .getOrDefault(0)
 
-    /** 当前安装的 versionName。 */
+    /** versionName of the current installation. */
     fun currentVersionName(context: Context): String =
         runCatching { context.packageManager.getPackageInfo(context.packageName, 0).versionName }
             .getOrNull()
             .orEmpty()
 
     /**
-     * 查询最新版本。
+     * Query for the latest version.
      *
-     * @return 最新版本信息；失败抛异常，由调用方决定提示方式。
+     * @return Latest version information; throws on failure, and the caller decides how to notify the user.
      */
     fun fetchLatest(): Release {
-        // 分系列打包后必须告诉服务端自己是哪个系列，否则只会拿到全量包
-        // （见 docs/separate-builds.md）。服务端对未知/缺失的 series 回退到 all。
+        // After splitting packages by series, the server must know which series this build is
+        // for; otherwise it returns only the full package (see docs/separate-builds.md).
+        // The server falls back to all for an unknown or missing series.
         val series = BuildConfig.SERIES.lowercase()
         val request =
             Request.Builder()
@@ -125,10 +132,11 @@ object UpdateChecker {
     }
 
     /**
-     * 目标文件名唯一化。
+     * Generate a unique destination filename.
      *
-     * 固定文件名会在第二次下载时撞上 `ERROR_FILE_ALREADY_EXISTS`——而公共下载目录里的旧文件
-     * 我们并没有权限直接删（那不是本 App 创建的文件），所以换个名字最省事也最可靠。
+     * A fixed filename collides with `ERROR_FILE_ALREADY_EXISTS` on the second download. We do
+     * not have permission to delete old files in the public Downloads directory (they were not
+     * created by this app), so a new filename is the simplest and most reliable solution.
      */
     private fun uniqueName(fileName: String): String {
         val tag = System.currentTimeMillis().toString(36).takeLast(5)
@@ -140,12 +148,15 @@ object UpdateChecker {
     }
 
     /**
-     * 交给系统下载器下载 APK，并把这次下载登记成"待收尾"，供任何一次回到前台时结算。
+     * Ask the system download manager to download the APK and register it as pending completion,
+     * to be finalized on the next return to the foreground.
      *
-     * 用 DownloadManager 而不是自己写流：断点续传、通知栏进度、后台继续都由系统负责，
-     * 完成后拿它的 content:// 直接拉起安装器，也不需要存储权限或 FileProvider。
+     * Use DownloadManager instead of implementing a download stream: the system handles resume,
+     * notification progress, and background transfers. Its content:// URI launches the installer
+     * directly after completion, with no storage permission or FileProvider required.
      *
-     * @return 下载任务 id，用于监听完成；入队失败会抛异常（调用方必须让用户看见）。
+     * @return Download task ID for tracking completion; throws if enqueue fails (the caller must
+     * show the failure to the user).
      */
     fun startDownload(context: Context, url: String, fileName: String, sha256: String): Long {
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
@@ -168,7 +179,7 @@ object UpdateChecker {
         return id
     }
 
-    /** 是否还有一次下载等着收尾（界面可据此显示"下载中"）。 */
+    /** Whether a download is waiting to be finalized (the UI can show "Downloading"). */
     fun hasPending(context: Context): Boolean =
         context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE)
             .getLong(PENDING_ID, -1L) > 0L
@@ -177,7 +188,7 @@ object UpdateChecker {
         context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE).edit().clear().apply()
     }
 
-    /** 把 DownloadManager 的失败原因翻译成一个短标记，供本地化文案使用。 */
+    /** Convert a DownloadManager failure reason to a short marker for localized text. */
     private fun hintOf(reason: Int): String = when (reason) {
         DownloadManager.ERROR_FILE_ALREADY_EXISTS -> "file_exists"
         DownloadManager.ERROR_INSUFFICIENT_SPACE -> "no_space"
@@ -195,7 +206,7 @@ object UpdateChecker {
         }
     }
 
-    /** 下载文件的 sha256（读完即弃）。 */
+    /** SHA-256 of the downloaded file (discarded after reading). */
     private fun sha256Of(context: Context, uri: Uri): String? = runCatching {
         val digest = MessageDigest.getInstance("SHA-256")
         context.contentResolver.openInputStream(uri)?.use { input ->
@@ -210,13 +221,16 @@ object UpdateChecker {
     }.getOrNull()
 
     /**
-     * 结算上一次下载：查真实状态（不依赖广播），必要时校验 sha256 并给出安装 Intent。
+     * Finalize the previous download: check its actual status (without relying on broadcasts),
+     * verify SHA-256 if needed, and return an install Intent.
      *
-     * **必须在处于前台时调用**（要拉起安装器 Activity）。调用方拿结果去提示即可；
-     * 需要安装时本函数已经把安装器拉起来了。
+     * **Must be called while the app is in the foreground** (it launches the installer Activity).
+     * The caller can display the result; if installation is needed, this function has already
+     * launched the installer.
      *
-     * 这一函数只做 IO（查询 + 读文件算 sha256），**不要在主线程调用**；
-     * 拿到 [Completion.Ready] 之后再回主线程调 [install]。
+     * This function performs only I/O (query + read file to calculate SHA-256); **do not call it
+     * on the main thread**. After receiving [Completion.Ready], return to the main thread and
+     * call [install].
      */
     fun consumeIfFinished(context: Context): Completion {
         val prefs = context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE)
@@ -224,7 +238,7 @@ object UpdateChecker {
         if (id <= 0L) return Completion.None
 
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager
-        // Kotlin 不允许在 lambda 里给 val 做确定赋值，所以用 var + 默认值
+        // Kotlin does not allow definite assignment to a val inside a lambda, so use var with a default value.
         var status = -1
         var reason = 0
         var found = false
@@ -256,7 +270,8 @@ object UpdateChecker {
                     val actual = sha256Of(context, uri)
                     if (actual == null || !actual.equals(expect, ignoreCase = true)) {
                         clearPending(context)
-                        // 装之前先验：不匹配就绝不安装（可能是中间被替换或下载被截断）
+                        // Verify before installing; never install on mismatch (the file may have
+                        // been replaced or the download truncated).
                         runCatching { manager.remove(id) }
                         return Completion.ShaMismatch
                     }
@@ -271,17 +286,17 @@ object UpdateChecker {
                 Completion.Failed(reason, hintOf(reason))
             }
 
-            else -> Completion.None // 排队中 / 下载中
+            else -> Completion.None // Queued / downloading.
         }
     }
 
-    /** 主线程调用：拉起系统安装器。 */
+    /** Call on the main thread to launch the system installer. */
     fun install(context: Context, downloadId: Long): Boolean {
         val intent = installIntent(context, downloadId) ?: return false
         return runCatching { context.startActivity(intent) }.isSuccess
     }
 
-    /** 放弃当前待收尾的下载（用户点了"取消"之类）。 */
+    /** Abandon the current pending download (e.g. if the user taps "Cancel"). */
     fun cancelPending(context: Context) {
         val prefs = context.getSharedPreferences(PENDING_PREFS, Context.MODE_PRIVATE)
         val id = prefs.getLong(PENDING_ID, -1L)
@@ -293,9 +308,9 @@ object UpdateChecker {
     }
 
     /**
-     * 下载完成后的安装 Intent。
+     * Installer Intent for the completed download.
      *
-     * @return 下载文件不可用时返回 null。
+     * @return null if the downloaded file is unavailable.
      */
     fun installIntent(context: Context, downloadId: Long): Intent? {
         val manager = context.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager

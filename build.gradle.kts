@@ -12,11 +12,11 @@ import org.gradle.process.ExecOperations
 plugins {
     alias(libs.plugins.agp.lib) apply false
     alias(libs.plugins.agp.app) apply false
-    // Declaring the Kotlin plugin here pins the version on the buildscript classpath for
-    // every module. AGP 9 otherwise supplies its own, older Kotlin, and a module that
-    // asks for a specific version fails with "already on the classpath with an unknown
-    // version". The Compose stack in :manager needs the newer compiler.
-    alias(libs.plugins.kotlin) apply false
+    // AGP 9 provides built-in Kotlin. Predeclare the Kotlin plugins used by the modules so
+    // Gradle aligns AGP's runtime KGP dependency with the catalog version (2.5.0), which
+    // must match the Compose compiler plugin. Do not declare kotlin-android here.
+    alias(libs.plugins.kotlin.compose) apply false
+    alias(libs.plugins.kotlin.serialization) apply false
     alias(libs.plugins.ktfmt)
 }
 
@@ -47,22 +47,24 @@ abstract class GitLatestTagValueSource : ValueSource<String, ValueSourceParamete
     override fun obtain(): String {
         val output = ByteArrayOutputStream()
         val result = execOperations.exec {
-            // 注意：git tag 没有 --exclude（那是 for-each-ref 的选项），
-            // 预发布 tag 的过滤在下面用 Kotlin 做。
+            // Note: git tag has no --exclude option (that's for for-each-ref);
+            // prerelease tag filtering is handled below in Kotlin.
             commandLine("git", "tag", "--list", "--sort=-v:refname")
             standardOutput = output
             isIgnoreExitValue = true
         }
         if (result.exitValue != 0 || output.toString().isBlank()) return "1.0"
 
-        // base 版本取**最近的版本号 tag**，预发布 tag 也要参与——但只取 '-' 前面的基版本：
-        //   v3.6.4-beta.1        -> 3.6.4（预发布：base 尚未正式发布）
-        //   v3.5.2-beta.232      -> 3.5.2（base 已有正式版，结果不变）
+        // Use the **most recent version tag** as the base version. Include prerelease tags,
+        // but take only the base version before '-':
+        //   v3.6.4-beta.1        -> 3.6.4 (prerelease: base not released yet)
+        //   v3.5.2-beta.232      -> 3.5.2 (base already released, so no change)
         //   v3.5.0               -> 3.5.0
         //
-        // 之前完全跳过预发布 tag，导致"给下一个版本发 beta"时 base 还停在上一个正式版
-        // （例如打了 v3.6.4-beta.1，产物却显示 3.6.3-beta.292）。只取 '-' 前的部分即可
-        // 避免当年"整串 tag 拼两次渠道后缀"的自我叠加。
+        // Previously prerelease tags were skipped entirely, so publishing a beta for the next
+        // version left the base at the previous stable release (e.g. v3.6.4-beta.1 produced
+        // 3.6.3-beta.292). Taking only the part before '-' also prevents appending a channel
+        // suffix twice to the full tag, as happened previously.
         return output.toString()
             .lineSequence()
             .map { it.trim().removePrefix("v") }
@@ -233,23 +235,24 @@ val versionNameProvider = providers.of(GitLatestTagValueSource::class.java) {}
 /**
  * Pre-release channel tag appended to the reported version name, e.g. `3.5.0-beta.166`.
  *
- * 命名规则：预发布版本 = `<基版本>-<渠道>.<versionCode>`。
- *   versionCode = git 提交数，天然单调递增且唯一：
- *     - 每次提交 +1，不会重名、不会跳号，无需手工维护计数器；
- *     - 看到 `beta.166` 就能和 git 的某个提交一一对应、精确回溯；
- *     - 正式版仍是裸 tag（`3.5.0`），不带后缀。
- * 渠道语义：
- *   - `alpha`   = 引擎/框架试验
- *   - `beta`    = 机型/固件适配预览（默认）
- *   - `nightly` = 每天自动构建的临时包，只用于验证 main 没挂；发布为滚动 pre-release
- *   - `stable`  = 正式发布（裸 tag 版本）
+ * Naming: prerelease version = `<base-version>-<channel>.<versionCode>`.
+ *   versionCode = Git commit count, naturally monotonically increasing and unique:
+ *     - Increments with every commit, so there are no duplicates or gaps and no counter to maintain.
+ *     - `beta.166` maps precisely to a Git commit and can be traced back.
+ *     - Stable releases remain bare tags (e.g. `3.5.0`) with no suffix.
+ * Channel semantics:
+ *   - `alpha`   = engine/framework experiments
+ *   - `beta`    = device/firmware adaptation preview (default)
+ *   - `nightly` = temporary daily build, only to verify main still builds; published as a rolling prerelease
+ *   - `stable`  = stable release (bare tag version)
  *
- * `-Prms24Channel=beta` 是默认值；传 `-Prms24Channel=stable`（或空值）得到裸 tag 版本。
+ * `-Prms24Channel=beta` is the default; pass `-Prms24Channel=stable` (or an empty value)
+ * to produce a bare-tag version.
  */
   val allowedChannels = setOf("stable", "alpha", "beta", "nightly")
   val appChannel = providers.gradleProperty("rms24Channel").orElse("beta").get().trim().lowercase()
   require(appChannel.isEmpty() || appChannel in allowedChannels) {
-      "未知渠道 '$appChannel'：可用值 ${allowedChannels.joinToString(" / ")}（空值等价 stable）"
+      "Unknown channel '$appChannel'; valid values: ${allowedChannels.joinToString(" / ")} (empty is equivalent to stable)"
   }
 
 val reportedVersionName =

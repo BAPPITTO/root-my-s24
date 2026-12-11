@@ -1,55 +1,55 @@
-# SM-S9380 + Root-My-Galaxy 临时 Root 经验（酷安文章归档）
+# SM-S9380 + Root-My-Galaxy Temporary Root Experience (CoolAPK Article Archive)
 
-> 归档日期：2026-08-22
-> 来源：酷安用户分享（SM-S9380 国行 ZCSCCZG1 / One UI 8.5 测试记录，附"受虐滑稽"调侃语气）
-> 价值：包含 **BYH7 失败日志的直接对照证据**（struct page 偏移错误特征），以及 boot quiet window 时序参数、Shell/App 域差异等实战结论。
+> Archive date: 2026-08-22
+> Source: CoolAPK user post (SM-S9380 Mainland China ZCSCCZG1 / One UI 8.5 test log, with a joking "masochistic smile" tone)
+> Value: Includes **direct comparative evidence from BYH7 failure logs** (struct page offset error signature), as well as practical findings on boot quiet window timing parameters and Shell/App domain differences.
 
 ---
 
-## 〇、结论
+## 0. Conclusion
 
-漏洞能否成功几乎不取决于运气，而取决于一个时序参数（boot quiet window，见第五节）。
+Success with the vulnerability depends almost entirely on one timing parameter (boot quiet window; see Section 5), not on luck.
 
-## 一、漏洞原理（CVE-2026-43499 GhostLock）
+## 1. Vulnerability Mechanism (CVE-2026-43499 GhostLock)
 
-内核 rtmutex 的 use-after-free，位置在 `kernel/locking/rtmutex.c` 的 `remove_waiter()`：
+The kernel rtmutex use-after-free occurs in `remove_waiter()` in `kernel/locking/rtmutex.c`:
 
-- 正常逻辑：移除等待者时清理 `waiter->task->pi_blocked_on` 反向指针
-- 错误路径：误用 `current`（当前任务）而不是 `waiter->task`（真正的等待者）
-- 结果：真正 waiter 任务身上残留指向**已释放内核栈**的悬垂 `pi_blocked_on` → 内核栈 UAF
+- Normal logic: clear the `waiter->task->pi_blocked_on` back-pointer when removing a waiter
+- Erroneous path: mistakenly use `current` (the current task) instead of `waiter->task` (the actual waiter)
+- Result: the actual waiter task retains a dangling `pi_blocked_on` pointer to a **freed kernel stack** → kernel stack UAF
 
-构造方式：三线程（waiter/owner/consumer）构造 PI futex 链，用 `FUTEX_CMP_REQUEUE_PI` 制造死锁回滚触发错误清理路径。
+Construction: three threads (waiter/owner/consumer) build a PI futex chain; `FUTEX_CMP_REQUEUE_PI` creates a deadlock rollback that triggers the erroneous cleanup path.
 
-## 二、完整利用链
+## 2. Complete Exploit Chain
 
 ```
-死锁回滚   FUTEX_CMP_REQUEUE_PI 制造 PI 链死锁 → 触发 remove_waiter 错误路径
-           → 释放内核栈但留下悬垂 pi_blocked_on
+Deadlock rollback   FUTEX_CMP_REQUEUE_PI creates a PI-chain deadlock → triggers the erroneous remove_waiter path
+                    → frees the kernel stack but leaves a dangling pi_blocked_on
     ↓
-栈复用     pselect6 复用刚释放的内核栈
+Stack reuse         pselect6 reuses the recently freed kernel stack
     ↓
-伪造 waiter 在复用栈上伪造 rt_mutex_waiter 结构，悬垂指针指向可控数据
+Fake waiter         Forge an rt_mutex_waiter structure on the reused stack; the dangling pointer targets controllable data
     ↓
-P0 管道 oracle   用 pipe 页做页级物理内存读写原语
+P0 pipe oracle      Use pipe pages as a page-level physical memory read/write primitive
     ↓
-泄露 KASLR slide  通过 P0 oracle 读物理内存算出内核随机化基址
+Leak KASLR slide    Read physical memory through the P0 oracle to calculate the randomized kernel base
     ↓
-CFI 改表          改写 misc_fops 等 fops 表的函数指针
+CFI table edit      Rewrite function pointers in fops tables such as misc_fops
     ↓
-FOPS 物理读写      更稳定的基于 pipe 的物理读写
+FOPS physical R/W   More stable pipe-based physical read/write
     ↓
-KernelSU late-load 加载 KernelSU 进内核，临时提权
+KernelSU late-load  Load KernelSU into the kernel for temporary privilege escalation
 ```
 
-难点集中在第四（P0 oracle）、五（KASLR）、七（FOPS cache gate）步的"命中"。
+The main challenge is getting a "hit" in steps 4 (P0 oracle), 5 (KASLR), and 7 (FOPS cache gate).
 
-## 三、固件 profile 移植（SM-S9380 国行 ZCSCCZG1）
+## 3. Firmware Profile Port (SM-S9380 Mainland China ZCSCCZG1)
 
-官方仓库 `BuSung-dev/Root-My-Galaxy` 只有韩版 `pa3q-S938NKSUACZF1` 和港版 `pa3q-S9380ZHUBCZF1`，**没有国行 ZCSCCZG1**。7 月安全补丁动了内核指令，直接套用 6 月 profile 会失败。
+The official `BuSung-dev/Root-My-Galaxy` repository has only the Korean `pa3q-S938NKSUACZF1` and Hong Kong `pa3q-S9380ZHUBCZF1` profiles, **not Mainland China ZCSCCZG1**. The July security patch changed kernel instructions, so applying the June profile directly fails.
 
-移植流程：解包 `boot.img.lz4` → 提取 vmlinux/kallsyms → BTF 反推结构体偏移 → 对照旧固件 profile 逐个修正。
+Porting process: unpack `boot.img.lz4` → extract vmlinux/kallsyms → infer structure offsets from BTF → check and correct each value against the old firmware profile.
 
-**ZG1 最终确认的关键偏移**（直接影响 FOPS 物理读写的 slab_cache 命中）：
+**Key offsets confirmed for ZG1** (directly affect the slab_cache hit for FOPS physical read/write):
 
 ```
 STRUCT_PAGE_SIZE              = 0x40
@@ -58,76 +58,76 @@ STRUCT_SLAB_CACHE_OFF         = 0x08
 STRUCT_PAGE_TYPE_OFF          = 0x30
 ```
 
-> 这四项错了就是一堆 `dead000000000100` 毒化值。
+> If any of these four values is wrong, the result is a series of `dead000000000100` poison values.
 
-## 四、坑：Shell 域能跑通 ≠ App 域能跑通
+## 4. Pitfall: Working in the Shell Domain ≠ Working in the App Domain
 
-提权逻辑在 Shell 域（adb 直接跑二进制）能通，塞进 App 就失败。原因：
+The privilege-escalation logic works in the Shell domain (running the binary directly via adb) but fails when integrated into the App. Reasons:
 
-- SELinux 上下文不同
-- cgroup 归属不同（影响 kmalloc 落到 cgroup 缓存还是 normal 缓存——与 FOPS 的 `kmalloc_cgroup_2k_cache` 匹配相关）
-- seccomp 过滤差异
+- Different SELinux contexts
+- Different cgroup membership (affects whether kmalloc uses a cgroup cache or the normal cache—relevant to matching FOPS `kmalloc_cgroup_2k_cache`)
+- Different seccomp filtering
 
-> 移植时必须把 exploit 完整地在 App 域验证一遍，尤其是缓存归属步骤。
+> During porting, verify the entire exploit in the App domain, especially the cache-membership step.
 
-## 五、关键参数：boot quiet window（时序）
+## 5. Key Parameter: boot quiet window (timing)
 
-- 写窗口概念：pselect 返回 `ret > 0` 写窗口打开；`ret == 0` 写窗口关闭
-  - `slide pselect returned ... ret=8` → 能写物理内存
-  - `slide pselect returned ... ret=0` → 后续全废
-- 决定写窗口的是开机后等待时长，由 `preload.c` 的 `APP_MIN_BOOT_UPTIME_SEC` 控制
-  - 开机 60 秒启动：boot 分配器活跃期，写窗口打不开（ret=0，write status=256 ok=0），**必失败**
-  - 开机 120 秒启动：quiet window，写窗口稳定打开（ret=8，write status=0 ok=1），基本一轮秒杀
-- 实测：120→60 改小后反复重启 5 小时一次不成；换回 120 重启一次直接成功
+- Write-window concept: when pselect returns `ret > 0`, the write window is open; when `ret == 0`, it is closed
+  - `slide pselect returned ... ret=8` → physical memory can be written
+  - `slide pselect returned ... ret=0` → all subsequent steps are futile
+- The wait after boot determines the write window and is controlled by `APP_MIN_BOOT_UPTIME_SEC` in `preload.c`
+  - Start 60 seconds after boot: boot allocator is active and the write window cannot open (ret=0, write status=256 ok=0), **guaranteed failure**
+  - Start 120 seconds after boot: quiet window, write window opens reliably (ret=8, write status=0 ok=1), usually succeeds in one attempt
+- Observed: after reducing 120→60, repeated reboots failed for 5 hours; restoring 120 led to success on the next reboot
 
-> **我们的 fusion-s24u `src/preload.c` 已使用 `APP_MIN_BOOT_UPTIME_SEC = 120`，与文章结论一致，无需修改。**
+> **Our `fusion-s24u` `src/preload.c` already uses `APP_MIN_BOOT_UPTIME_SEC = 120`, in line with the article's findings; no changes are needed.**
 
-## 六、两个「门」
+## 6. The Two "Gates"
 
 ### P0 oracle gate
-扫描 pipe 页找两个 marker：写入 marker `RMG-P0-PIPE`、校验 marker `RMG-P0-ORACLE-GATE`（payload 偏移 `P0_ORACLE_GATE_PAGE_OFF 0xe80`）。理想命中 `gate_hits==1 && changed_pages==0` → 读出 KASLR slide（日志：`slide-kaslr-ok source=physical slide=...`）。命中率波动，但保证 120 秒窗口后整体稳定。
+Scan pipe pages for two markers: write marker `RMG-P0-PIPE` and validation marker `RMG-P0-ORACLE-GATE` (payload offset `P0_ORACLE_GATE_PAGE_OFF 0xe80`). Ideal hit: `gate_hits==1 && changed_pages==0` → read the KASLR slide (log: `slide-kaslr-ok source=physical slide=...`). Hit rate varies, but is generally stable after ensuring the 120-second window.
 
 ### FOPS cache gate
-从 reclaim 的 pipe 页找出 slab_cache 匹配的目标缓存：读 struct page 偏移 `STRUCT_SLAB_CACHE_OFF` 处的 slab_cache 指针，与 `kmalloc_pipe_cache` 比对。本机目标缓存 `0xffffff8001cf4c00`（2k cgroup/kmalloc 缓存），命中日志 `cache08=ffffff8001cf4c00 match=1`。
+Find the target cache matching slab_cache among reclaimed pipe pages: read the slab_cache pointer at struct page offset `STRUCT_SLAB_CACHE_OFF` and compare it with `kmalloc_pipe_cache`. The target cache on this device is `0xffffff8001cf4c00` (2k cgroup/kmalloc cache); hit log: `cache08=ffffff8001cf4c00 match=1`.
 
-**失败两种典型**：
+**Two typical failures**:
 
-| cache08 值 | 含义 | 处理 |
+| cache08 value | Meaning | Action |
 |---|---|---|
-| `dead000000000100` | SLUB 毒化值，页被 poison | 回收状态不对（时序窗口问题） |
-| `fffffffe24997a08` | 读到 vmemmap 地址 | **struct page 偏移算错**（profile 移植问题） |
+| `dead000000000100` | SLUB poison value; page is poisoned | Reclamation state is wrong (timing-window issue) |
+| `fffffffe24997a08` | A vmemmap address was read | **struct page offset is incorrect** (profile porting issue) |
 
-> **BYH7 对照**：`BYH7_e1q_fail.txt` 中 `cache08=fffffffe208aac08`、`cache10=fffffffe2919de08` 均以 `fffffffe` 开头 = **vmemmap 地址特征 → struct page 偏移错误**。与 S9280 成功日志 `cache08=0000000000000000` + `cache18=ffffff8001cf6800`（正常内核地址）对比，可确认 BYH7（6.1.99）的 struct page 布局与 DZF2（6.1.145）不同，需按文章第三节四项偏移逐项核对。
+> **BYH7 comparison**: `cache08=fffffffe208aac08` and `cache10=fffffffe2919de08` in `BYH7_e1q_fail.txt` both start with `fffffffe` = **vmemmap address signature → incorrect struct page offsets**. Compared with the successful S9280 log, `cache08=0000000000000000` + `cache18=ffffff8001cf6800` (normal kernel address), this confirms that BYH7 (6.1.99) has a different struct page layout from DZF2 (6.1.145); check each of the four offsets in Section 3.
 
-## 七、稳定参数基线（preload.c / 环境变量）
+## 7. Stable Parameter Baseline (preload.c / environment variables)
 
 ```
-APP_MIN_BOOT_UPTIME_SEC      = 120   开机后等待 120 秒再提权（基础，别改小）
-EXPLOIT_ATTEMPTS             = 24    总尝试次数
-P0_ATTEMPT_TIMEOUT_SEC       = 45    P0 阶段单次超时
-EXPLOIT_ATTEMPT_TIMEOUT_SEC  = 120   单次 exploit 超时
-PSELECT_DELAY_USEC           = 20000 基础延迟
+APP_MIN_BOOT_UPTIME_SEC      = 120   Wait 120 seconds after boot before privilege escalation (baseline; do not lower)
+EXPLOIT_ATTEMPTS             = 24    Total attempts
+P0_ATTEMPT_TIMEOUT_SEC       = 45    Per-attempt timeout for the P0 stage
+EXPLOIT_ATTEMPT_TIMEOUT_SEC  = 120   Per-attempt exploit timeout
+PSELECT_DELAY_USEC           = 20000 Base delay
 ```
 
-- 重试预算无需堆大（尝试过的 192/90/240 无益），24/45/120 足够，堆大反而掩盖时序问题
-- 提高命中率正确方向：保证 120 秒窗口 + 干净开机环境（关电池优化、飞行模式、减少后台），而不是改内核延迟常量
+- There is no need to increase the retry budget (192/90/240 were tried without benefit); 24/45/120 is sufficient, while increasing it only masks timing issues.
+- The right way to improve hit rate is to ensure the 120-second window and a clean boot environment (disable battery optimization, enable airplane mode, reduce background activity), not to change kernel delay constants.
 
 ---
 
-## 与我们项目的关联
+## Relevance to Our Project
 
-1. **BYH7 根因修正**：`RUN_LOG_ANALYSIS.md` 中 BYH7 失败从"pipe_buffer 布局差异"精确为 **`struct page` 字段偏移错误**（vmemmap 地址特征 `fffffffe` 前缀），需按 `STRUCT_PAGE_SIZE=0x40` 等四项在 6.1.99 上核对。
-2. **App 域验证**：BYH7 测试走 App（Shizuku shell 域），文章提示 cgroup 归属影响缓存匹配——BYH7 的 `selected=0xffffff8001cf7100`（cgroup2k）与目标缓存的匹配也可能受 App 域影响，除偏移外还需注意运行环境。
-3. **时序参数**：fusion-s24u 已是 `APP_MIN_BOOT_UPTIME_SEC=120`，与文章一致；App 侧 `EXPLOIT_ATTEMPTS=30` 略高于文章的 24，无碍。
-4. **新 CVE-2026-64560**：文章作者正在尝试（触发内核崩溃），尚未有稳定结论，持续关注。
-
----
-
-## 致谢（原文）
-
-- BuSung-dev / Root-My-Galaxy —— exploit 原作者与 payload 仓库
-- NebuSec / CyberMeowfia —— CVE-2026-43499 漏洞发现
+1. **BYH7 root-cause correction**: In `RUN_LOG_ANALYSIS.md`, the BYH7 failure was narrowed down from "pipe_buffer layout difference" to **incorrect `struct page` field offsets** (vmemmap address signature with `fffffffe` prefix); check the four values, including `STRUCT_PAGE_SIZE=0x40`, against 6.1.99.
+2. **App-domain verification**: BYH7 testing runs in the App (Shizuku shell domain); the article notes that cgroup membership affects cache matching. The match between BYH7's `selected=0xffffff8001cf7100` (cgroup2k) and the target cache may also be affected by the App domain, so check the runtime environment as well as offsets.
+3. **Timing parameters**: `fusion-s24u` already uses `APP_MIN_BOOT_UPTIME_SEC=120`, as recommended in the article; the App-side `EXPLOIT_ATTEMPTS=30` is slightly above the article's 24 and should be fine.
+4. **New CVE-2026-64560**: The article's author is experimenting with it (triggering kernel crashes); no stable conclusions are available yet, so continue monitoring.
 
 ---
 
-> 返回 [文档中心](README.md) · [根 README](../README.md)
+## Acknowledgments (as in the original)
+
+- BuSung-dev / Root-My-Galaxy — original exploit author and payload repository
+- NebuSec / CyberMeowfia — CVE-2026-43499 discoverers
+
+---
+
+> Return to [Documentation index](README.md) · [Root README](../README.md)

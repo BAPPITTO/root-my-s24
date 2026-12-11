@@ -4,33 +4,37 @@ import java.io.File
 import java.util.concurrent.TimeUnit
 
 /**
- * App 进程内直接调用 root 执行器（移植自 RootExec GUI 的 Shell，见 /home/nt/项目/rootexec-gui）。
+ * Invoke the root executor directly from the app process (ported from RootExec GUI's Shell;
+ * see the original rootexec-gui project).
  *
- * 通道优先级：
- *  1. /system/bin/su、/system/xbin/su —— KernelSU / Magisk 的 sucompat；
- *     必须已在 KSU/Magisk 管理器里给本 App 授权 root，否则失败（或弹授权框）。
- *  2. 43499 临时 root 的 helper（用 -c 传命令）—— KSU late-load 之后这条会失效：
- *     /data/adb 被收保护，helper 转调 KSU 的 su，而 ksud daemon 不在 → su: connect daemon。
+ * Channel priority:
+ *  1. /system/bin/su, /system/xbin/su — KernelSU / Magisk sucompat.
+ *     This app must already be granted root access in the KSU/Magisk manager, or the call
+ *     fails (or prompts for authorization).
+ *  2. Helper for temporary root on port 43499 (passes commands with -c). This path stops
+ *     working after KSU late-load: /data/adb is protected, and the helper delegates to KSU's
+ *     su while the ksud daemon is unavailable, resulting in "su: connect daemon".
  *
- * 与 ShellExecutor（Shizuku / ADB 无线，uid 2000 shell）的区别：这里跑在 root 域，
- * 所以 setenforce / 写 /sys/fs/selinux/enforce 这类操作才真的生效。
+ * Unlike ShellExecutor (Shizuku / wireless ADB, uid 2000 shell), this runs in the root domain,
+ * so operations such as setenforce or writing /sys/fs/selinux/enforce actually take effect.
  */
 object RootShell {
     private val SU_CANDIDATES = listOf("/system/bin/su", "/system/xbin/su")
 
-    /** 当前可用的 su 路径（KernelSU sucompat 注入的 /system/bin/su 对已授权 App 可见）。 */
+    /** Currently available su path (/system/bin/su injected by KernelSU sucompat is visible to authorized apps). */
     fun suPath(): String? = SU_CANDIDATES.firstOrNull { File(it).exists() }
 
-    /** 执行 root 命令，返回 (退出码, 合并输出)；超过 timeoutSec 强杀并返回 -1。 */
+    /** Execute a root command and return (exit code, combined output); force-kill and return -1
+     * if it exceeds timeoutSec. */
     fun run(command: String, fallbackHelper: String? = null, timeoutSec: Long = 8): Pair<Int, String> {
         val attempts = mutableListOf<List<String>>()
         suPath()?.let { attempts.add(listOf(it, "-c", command)) }
         if (fallbackHelper != null && File(fallbackHelper).exists()) {
             attempts.add(listOf(fallbackHelper, "-c", command))
         }
-        if (attempts.isEmpty()) return -1 to "没有可用的 root 通道（su 不存在，helper 也不在）"
+        if (attempts.isEmpty()) return -1 to "No root method is available (su and helper are both missing)"
 
-        var last = -1 to "执行失败"
+        var last = -1 to "Command failed"
         for (argv in attempts) {
             try {
                 val p = ProcessBuilder(argv).redirectErrorStream(true).start()
@@ -49,7 +53,7 @@ object RootShell {
                 if (!finished) {
                     p.destroyForcibly()
                     reader.join(500)
-                    return -1 to "超时（" + timeoutSec + "s）"
+                    return -1 to "Timed out after " + timeoutSec + "s"
                 }
                 reader.join(500)
                 val code = p.exitValue()
@@ -62,7 +66,7 @@ object RootShell {
         return last
     }
 
-    /** 切换 SELinux：permissive=true → setenforce 0；false → setenforce 1。 */
+    /** Toggle SELinux: permissive=true -> setenforce 0; false -> setenforce 1. */
     fun setSelinux(permissive: Boolean, fallbackHelper: String? = null): Pair<Int, String> =
         run("setenforce " + (if (permissive) 0 else 1) + "; getenforce", fallbackHelper)
 }

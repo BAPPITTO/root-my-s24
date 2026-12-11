@@ -1,20 +1,21 @@
 #!/usr/bin/env python3
-"""分系列发布：一次构建多个 flavor，上传到同一个 GitHub release，并更新服务器更新清单。
+"""Release multiple flavor builds to this fork's GitHub release.
 
-用法：
-    python3 tools/release_flavors.py --channel beta --dry-run      # 只构建+校验+生成清单
-    python3 tools/release_flavors.py --channel beta                # 构建 + 发布 GitHub + 上传服务器
-    python3 tools/release_flavors.py --channel beta --skip-build   # 复用已有产物
+Usage:
+    python3 tools/release_flavors.py --channel beta --dry-run      # Build, validate, and generate the manifest only
+    python3 tools/release_flavors.py --channel beta                # Build + publish to this fork's GitHub release
+    python3 tools/release_flavors.py --channel beta --skip-build   # Reuse existing artifacts
+    python3 tools/release_flavors.py --publish-server               # Also upload to a server configured by environment
 
-产物命名：
-    all            RootMyS24-v<ver>-build<code>.apk          （保持旧命名）
+Artifact naming:
+    all            RootMyS24-v<ver>-build<code>.apk          (preserves the legacy naming)
     s24/s25/...    RootMyS24-v<ver>-build<code>-<flavor>.apk
 
-清单（写到服务器 dl/latest.json）：
+Manifest (written locally to latest.json):
     {"versionName","versionCode","releasedAt","notes","channels":{flavor:{file,sha256,mirror}}}
 
-⚠️ 服务器 dl/ 里的 APK 是**主下载源**（国内访问 GitHub 常失败），
-   脚本默认会上传；只想发 GitHub 时加 --skip-server 并把清单里加 "url" 字段。
+Server publishing is opt-in. Set ROOTMYS24_SSH_TOOL and ROOTMYS24_REMOTE_DL to your own
+server before using --publish-server; this fork has no upstream-server publishing defaults.
 """
 import argparse
 import hashlib
@@ -29,22 +30,18 @@ import time
 import urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-REPO = 'NanoTurtle1145/root-my-s24'
-SSH_TOOL = os.path.expanduser('~/.config/dsh/rms24_api_ssh.py')
+REPO = 'BAPPITTO/root-my-s24'
+SSH_TOOL = os.environ.get('ROOTMYS24_SSH_TOOL', '')
 GH_TOKEN = os.path.expanduser('~/.config/dsh/github.token')
-REMOTE_DL = '/www/wwwroot/ntblog_cn/rms24_api/dl'
+REMOTE_DL = os.environ.get('ROOTMYS24_REMOTE_DL', '')
 STAGE = '/tmp/rms24-release'
 
 FLAVORS = ['all', 's24', 's25', 's23', 's26', 'fold', 'w', 'exp']
-# 默认发布的集合：全量 + 有“已实测”载荷的系列 + 测试包。
-# s25/s23/s26/w 目前没有已实测载荷（包内无载荷），等有实测条目后再加。
+# Default release set: all + series with verified payloads + the test build.
+# s25/s23/s26/w currently have no verified payloads (no bundled payloads); add them once verified entries exist.
 RELEASE_FLAVORS = ['all', 's24', 'fold', 'exp']
-JDK = '/usr/lib/jvm/java-21-openjdk'
-
-
 def sh(cmd, timeout=1800, env=None):
     e = dict(os.environ)
-    e.setdefault('JAVA_HOME', JDK)
     if env:
         e.update(env)
     r = subprocess.run(cmd, shell=isinstance(cmd, str), capture_output=True,
@@ -71,16 +68,19 @@ def sha256_of(path):
 
 
 def aapt_badging(apk):
-    bt = '/home/nt/项目/samsung_root_research/06_工具链/android-14'
-    rc, out = sh([os.path.join(bt, 'aapt'), 'dump', 'badging', apk], timeout=120)
+    sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
+    build_tools = os.environ.get('ANDROID_BUILD_TOOLS_VERSION', '37.0.0')
+    aapt = os.path.join(sdk, 'build-tools', build_tools, 'aapt') if sdk else 'aapt'
+    rc, out = sh([aapt, 'dump', 'badging', apk], timeout=120)
     m = re.search(r"versionCode='(\d+)' versionName='([^']*)'", out)
     return (int(m.group(1)), m.group(2)) if m else (None, None)
 
 
 def verify_signature(apk):
-    bt = '/home/nt/项目/samsung_root_research/06_工具链/android-14'
-    rc, out = sh([os.path.join(bt, 'apksigner'), 'verify', '--print-certs', apk],
-                 timeout=180, env={'JAVA_HOME': JDK})
+    sdk = os.environ.get('ANDROID_HOME') or os.environ.get('ANDROID_SDK_ROOT')
+    build_tools = os.environ.get('ANDROID_BUILD_TOOLS_VERSION', '37.0.0')
+    apksigner = os.path.join(sdk, 'build-tools', build_tools, 'apksigner') if sdk else 'apksigner'
+    rc, out = sh([apksigner, 'verify', '--print-certs', apk], timeout=180)
     m = re.search(r'certificate SHA-256 digest: ([a-f0-9]+)', out)
     return m.group(1) if m else ''
 
@@ -92,7 +92,7 @@ def build(flavor, channel):
                   '-Prms24Channel=%s' % channel, '--console=plain'], timeout=3600)
     if rc != 0:
         tail = '\n'.join(out.strip().splitlines()[-15:])
-        sys.exit('构建失败 %s:\n%s' % (flavor, tail))
+        sys.exit('Build failed for %s:\n%s' % (flavor, tail))
 
 
 def gh_api(method, url, data=None):
@@ -112,11 +112,12 @@ def gh_api(method, url, data=None):
 
 
 def upload_asset(upload_url, apk, name):
-    """上传一个 release asset。
+    """Upload a release asset.
 
-    ⚠️ 令牌**不能**放在 curl 的 -H 参数里：上传 48MB 要跑好几分钟，进程一直在
-    `ps` 里可见，本机任何用户都能读到 token。改用 600 权限的 curl 配置文件，
-    用完立刻删除（-K 从文件读 header，命令行里只剩路径）。
+    ⚠️ The token **must not** be passed in curl's -H argument: uploading 48 MB takes several
+    minutes, during which it remains visible in `ps` and readable by any local user. Use a curl
+    config file with 600 permissions instead and delete it immediately afterward (-K reads the
+    header from the file, leaving only its path on the command line).
     """
     tok = open(GH_TOKEN).read().strip()
     fd, cfg_path = tempfile.mkstemp(prefix='.gh-curl-', suffix='.cfg')
@@ -151,30 +152,34 @@ def main():
     ap.add_argument('--channel', default='beta', choices=['alpha', 'alpha1', 'alpha2',
                                                           'beta', 'beta1', 'beta2', 'stable'])
     ap.add_argument('--flavors', default=','.join(RELEASE_FLAVORS))
-    ap.add_argument('--dry-run', action='store_true', help='只构建/校验并生成本地清单')
+    ap.add_argument('--dry-run', action='store_true', help='Only build/validate and generate the local manifest')
     ap.add_argument('--skip-build', action='store_true')
     ap.add_argument('--skip-github', action='store_true')
-    ap.add_argument('--skip-server', action='store_true')
+    ap.add_argument('--publish-server', action='store_true',
+                    help='Upload to a server configured with ROOTMYS24_SSH_TOOL and ROOTMYS24_REMOTE_DL')
     ap.add_argument('--notes', default='')
-    ap.add_argument('--notes-file', default='', help='发布说明 Markdown 文件')
+    ap.add_argument('--notes-file', default='', help='Release notes Markdown file')
     args = ap.parse_args()
+
+    if args.publish_server and (not SSH_TOOL or not REMOTE_DL):
+        ap.error('--publish-server requires ROOTMYS24_SSH_TOOL and ROOTMYS24_REMOTE_DL for your own server')
 
     if args.notes_file:
         args.notes = open(args.notes_file, encoding='utf-8').read()
     flavors = [f.strip() for f in args.flavors.split(',') if f.strip()]
     unknown = [f for f in flavors if f not in FLAVORS]
     if unknown:
-        sys.exit('未知 flavor: %s' % ', '.join(unknown))
+        sys.exit('Unknown flavor: %s' % ', '.join(unknown))
 
     version_code = int(git('rev-list', '--count', 'refs/remotes/origin/main') or 0)
     latest_tag = git('describe', '--tags', '--abbrev=0').lstrip('v')
     if not version_code or not latest_tag:
-        sys.exit('无法从 git 推导版本（versionCode=%s tag=%s）' % (version_code, latest_tag))
+        sys.exit('Unable to derive version from git (versionCode=%s tag=%s)' % (version_code, latest_tag))
     base_version = re.sub(r'-(alpha|beta|beta1|beta2|stable).*$', '', latest_tag)
     version_name = base_version if args.channel == 'stable' else '%s-%s.%d' % (
         base_version, args.channel, version_code)
     tag = 'v' + version_name
-    print('发布版本: %s (versionCode=%d, tag=%s)' % (version_name, version_code, tag))
+    print('Release version: %s (versionCode=%d, tag=%s)' % (version_name, version_code, tag))
 
     os.makedirs(STAGE, exist_ok=True)
     results = {}
@@ -183,11 +188,11 @@ def main():
             build(f, args.channel)
         apk = apk_path(f)
         if not os.path.isfile(apk):
-            sys.exit('缺少产物: %s' % apk)
+            sys.exit('Missing artifact: %s' % apk)
         vc, vn = aapt_badging(apk)
         want_vn = version_name if f == 'all' else version_name + '-' + f
         if vc != version_code or vn != want_vn:
-            sys.exit('%s 版本不符: got %s/%s want %d/%s' % (f, vc, vn, version_code, want_vn))
+            sys.exit('%s version mismatch: got %s/%s, want %d/%s' % (f, vc, vn, version_code, want_vn))
         sig = verify_signature(apk)
         name = ('RootMyS24-v%s-build%d.apk' % (version_name, version_code)
                 if f == 'all' else
@@ -211,10 +216,10 @@ def main():
     with open(mpath, 'w', encoding='utf-8') as fh:
         json.dump(manifest, fh, ensure_ascii=False, indent=2)
         fh.write('\n')
-    print('\n清单已写出: %s' % mpath)
+    print('\nManifest written: %s' % mpath)
 
     if args.dry_run:
-        print('--dry-run：未发布')
+        print('--dry-run: nothing was published')
         return 0
 
     url = None
@@ -222,37 +227,37 @@ def main():
         rc, rel = gh_api('POST', 'https://api.github.com/repos/%s/releases' % REPO, {
             'tag_name': tag, 'target_commitish': 'main',
             'name': 'RootMyS24 %s' % version_name,
-            'body': args.notes or '分系列发布：%s' % ', '.join(flavors),
+            'body': args.notes or 'Flavor release: %s' % ', '.join(flavors),
             'prerelease': args.channel != 'stable', 'draft': False,
         })
         print('GitHub release -> HTTP %d' % rc)
         if rc >= 300:
-            sys.exit('创建 release 失败: %s' % json.dumps(rel, ensure_ascii=False)[:300])
+            sys.exit('Failed to create release: %s' % json.dumps(rel, ensure_ascii=False)[:300])
         up = rel['upload_url'].split('{')[0]
         url = rel.get('html_url')
         for f, r in results.items():
             a = upload_asset(up, os.path.join(STAGE, r['file']), r['file'])
             print('  upload %-28s %s' % (r['file'], a.get('state')))
             if a.get('state') != 'uploaded':
-                sys.exit('上传失败: %s' % json.dumps(a, ensure_ascii=False)[:300])
+                sys.exit('Upload failed: %s' % json.dumps(a, ensure_ascii=False)[:300])
             manifest['channels'][f]['mirror'] = url
-        # 补了 mirror 之后要重写清单，否则传给服务器的还是没 mirror 的旧文件
+        # Rewrite the manifest after adding mirrors so later server publishing includes them.
         with open(mpath, 'w', encoding='utf-8') as fh:
             json.dump(manifest, fh, ensure_ascii=False, indent=2)
             fh.write('\n')
 
-    if not args.skip_server:
+    if args.publish_server:
         for f, r in results.items():
             ok, msg = remote_put(os.path.join(STAGE, r['file']), REMOTE_DL + '/' + r['file'])
-            print('  服务器 %-30s %s' % (r['file'], 'ok' if ok else 'FAIL ' + msg))
+            print('  Server %-30s %s' % (r['file'], 'ok' if ok else 'FAIL ' + msg))
             if not ok:
-                sys.exit('服务器上传失败: %s' % r['file'])
+                sys.exit('Server upload failed: %s' % r['file'])
         ok, msg = remote_put(mpath, REMOTE_DL + '/latest.json')
-        print('  服务器 latest.json %s' % ('ok' if ok else 'FAIL ' + msg))
+        print('  Server latest.json %s' % ('ok' if ok else 'FAIL ' + msg))
         if not ok:
-            sys.exit('清单上传失败')
+            sys.exit('Manifest upload failed')
 
-    print('\n发布完成: %s' % (url or '(仅本地/服务器)'))
+    print('\nRelease complete: %s' % (url or '(local/server only)'))
     return 0
 
 

@@ -64,14 +64,15 @@ import cn.nanoturtle.rootmys9280.manager.BuildConfig
 import cn.nanoturtle.rootmys9280.manager.R
 import cn.nanoturtle.rootmys9280.manager.ui.theme.VectorMono
 
-/** 分组卡片里的行用透明容器色，避免 ListItem 在 Card 内再叠一层色块。 */
+/** Use a transparent container color for rows in grouped cards to avoid an extra color block
+ * behind ListItem inside the Card. */
 private val cardRowColors
     @Composable get() = ListItemDefaults.colors(containerColor = Color.Transparent)
 
-/** 一条常见问题。 */
+/** One frequently asked question. */
 private data class Faq(val question: String, val answer: String)
 
-/** 常见问题列表：文案来自字符串资源，随系统语言切换。 */
+/** FAQ list: text comes from string resources and follows the system language. */
 @Composable
 private fun faqList(): List<Faq> =
     listOf(
@@ -110,8 +111,8 @@ private fun faqList(): List<Faq> =
     )
 
 /**
- * 关于页：应用图标与版本、设备信息、源代码与许可、常见问题、免责声明。
- * 纯静态 UI，无需 ViewModel。
+ * About page: app icon and version, device information, source code and licenses, FAQs, and
+ * disclaimer. Static UI; no ViewModel required.
  */
 @Composable
 fun AboutScreen(
@@ -129,7 +130,7 @@ fun AboutScreen(
             context.resources.openRawResource(R.raw.gpl_v3_license).bufferedReader().readText()
         }.getOrDefault(licenseFallback)
     }
-    // 运行时读取已安装的应用图标，避免依赖具体 mipmap 资源名。
+    // Read the installed app icon at runtime instead of depending on a specific mipmap resource name.
     val appIcon =
         remember(context) {
             runCatching {
@@ -146,11 +147,12 @@ fun AboutScreen(
         )
     }
 
-    // 讨论区：口令换票据（客户端不留任何秘密，见 Forum 注释）
+    // Forum: exchange the password for a ticket (no secrets are stored on the client; see Forum comments).
     val forumContext = LocalContext.current
     val forumScope = rememberCoroutineScope()
     var showForumDialog by remember { mutableStateOf(false) }
-    // 关于页收敛（提案 phase 4）：FAQ 默认折叠，避免首屏被 8 条问答占满
+    // About-page simplification (proposal phase 4): collapse FAQs by default so eight questions
+    // do not fill the initial screen.
     var faqExpanded by remember { mutableStateOf(false) }
     var forumToken by remember { mutableStateOf("") }
     var forumBusy by remember { mutableStateOf(false) }
@@ -322,7 +324,7 @@ fun AboutScreen(
             GroupedRow(index = 0, count = 1) {
                 ListItem(
                     modifier = Modifier.fillMaxWidth().clickable {
-                        // 有存过的口令就直接换票据；没有才弹输入框
+                        // Exchange the saved password for a ticket, or prompt for it if none is saved.
                         val saved = Forum.savedToken(forumContext)
                         if (saved.isNotBlank()) {
                             forumBusy = true
@@ -341,7 +343,7 @@ fun AboutScreen(
                                     onOpenForumUrl(url)
                                 }.onFailure {
                                     forumBusy = false
-                                    // 口令失效/被轮换是常态，直接让用户重输
+                                    // Passwords may expire or be rotated; prompt the user to enter it again.
                                     showForumDialog = true
                                     forumError = Forum.describe(it.message.orEmpty())
                                 }
@@ -478,7 +480,7 @@ fun AboutScreen(
     }
 }
 
-/** 单条 FAQ：默认折叠，点标题展开答案。 */
+/** One FAQ: collapsed by default; tap the title to expand the answer. */
 @Composable
 private fun FaqRow(faq: Faq) {
     var expanded by remember { mutableStateOf(false) }
@@ -513,7 +515,8 @@ private fun FaqRow(faq: Faq) {
     }
 }
 
-/** 一行可点击的开源许可条目：点击弹内嵌许可证全文；也可点击链接图标打开源码页。 */
+/** One clickable open-source license row: tap to show the full embedded license or tap the link
+ * icon to open the source page. */
 @Composable
 private fun LicenseRow(
     title: String,
@@ -535,7 +538,7 @@ private fun LicenseRow(
     ) { Text(title) }
 }
 
-/** 内嵌许可证全文对话框（滚动查看，离线可用）。 */
+/** Dialog showing the full embedded license (scrollable and available offline). */
 @Composable
 private fun LicenseDialog(
     title: String,
@@ -560,7 +563,7 @@ private fun LicenseDialog(
     )
 }
 
-/** 分组标题：与 Vector 各页的 section 标题一致的样式。 */
+/** Group title styled consistently with section titles across Vector pages. */
 @Composable
 private fun SectionLabel(title: String) {
     Text(
@@ -572,8 +575,10 @@ private fun SectionLabel(title: String) {
 }
 
 /**
- * 大小圆角分组的行容器：组内首行上大圆角、末行下大圆角、中间行上下收小。
- * 每行独立 Surface（surfaceContainer 底色），行间由调用方 spacing 分隔。
+ * Row container with grouped large/small corner radii: large at the top of the first row and
+ * bottom of the last row; smaller on both sides of middle rows.
+ * Each row is a separate Surface (surfaceContainer background), with spacing between rows
+ * supplied by the caller.
  */
 @Composable
 private fun GroupedRow(

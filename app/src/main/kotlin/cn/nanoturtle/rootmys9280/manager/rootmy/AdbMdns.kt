@@ -12,18 +12,20 @@ import java.net.NetworkInterface
 import java.net.ServerSocket
 
 /**
- * mDNS 发现无线调试服务（adb TLS pair 与 connect 端口）。
+ * Discover wireless debugging services over mDNS (adb TLS pair and connect ports).
  *
- * 移植自 Shizuku（Apache-2.0）的 AdbMdns：
- * - 搜索 `_adb-tls-pairing._tcp` → 可配对的端口（37xxx）
- * - 搜索 `_adb-tls-connect._tcp` → 可连接的端口（39xxx）
- * - 过滤本机服务（host 地址是本地网络接口之一、端口被 adbd 占用 → 不可 bind）
+ * Ported from Shizuku's (Apache-2.0) AdbMdns:
+ * - Search `_adb-tls-pairing._tcp` -> pairing port (37xxx)
+ * - Search `_adb-tls-connect._tcp` -> connection port (39xxx)
+ * - Filter local services (host address belongs to a local network interface and the port is
+ *   occupied by adbd, so it cannot be bound)
  *
- * NsdManager 不需要声明 Service 组件，直接通过 system service 调用，
- * 适合寄生式架构（只有 MainActivity 真实存在）。
+ * NsdManager requires no declared Service component and is called directly through the system
+ * service, making it suitable for the parasitic architecture (only MainActivity actually exists).
  *
- * @param serviceType 如 AdbMdns.TLS_PAIRING 或 AdbMdns.TLS_CONNECT
- * @param onServiceDiscovered 解析到本机服务时回调（host, port）；port<=0 表示服务丢失
+ * @param serviceType For example, AdbMdns.TLS_PAIRING or AdbMdns.TLS_CONNECT
+ * @param onServiceDiscovered Callback when a local service is resolved (host, port); port<=0
+ * indicates that the service was lost
  */
 @RequiresApi(Build.VERSION_CODES.R)
 class AdbMdns(
@@ -31,7 +33,7 @@ class AdbMdns(
     private val serviceType: String,
     private val onServiceDiscovered: (host: String, port: Int) -> Unit,
 ) {
-    /** 取 application context：AdbPairingFlow 是静态单例，不能长期持有 Activity */
+    /** Get the application context: AdbPairingFlow is a static singleton and must not retain an Activity. */
     private val context: Context = context.applicationContext
 
     private val nsdManager: NsdManager = context.getSystemService(NsdManager::class.java)
@@ -39,13 +41,15 @@ class AdbMdns(
     private var registered = false
     private var discoveredPort = -1
 
-    /** 正在 resolve 的服务名（去重：found 风暴时忽略重复，避免并发 resolve 互斥无回调）。 */
+    /** Service names currently being resolved (deduplicated to avoid concurrent resolve contention
+     * and missing callbacks during repeated found events). */
     private var resolvingService: String? = null
 
-    /** resolve 代数：每次发起 resolve 递增，旧代的超时任务据此作废，防止级联重试。 */
+    /** Resolve generation: incremented for each new resolve; invalidates old timeout tasks and
+     * prevents cascading retries. */
     private var resolveGeneration = 0
 
-    /** resolve 超时重试的 Handler（resolve 回调可能静默丢失，超时后主动重试）。 */
+    /** Handler for resolve timeout retries (resolve callbacks may be silently lost, so retry on timeout). */
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
     fun start() {
@@ -59,7 +63,7 @@ class AdbMdns(
         }
     }
 
-    /** 供 AdbPairingFlow 展示发现错误（如 NsdManager 不可用）。 */
+    /** Exposes discovery errors to AdbPairingFlow (e.g. NsdManager unavailable). */
     private var onError: ((String) -> Unit)? = null
 
     fun setOnError(callback: (String) -> Unit) {
@@ -67,9 +71,10 @@ class AdbMdns(
     }
 
     /**
-     * 诊断日志回调：由 AdbPairingFlow 注入，把发现/resolve/过滤决策写进 App 运行日志。
-     * 此前这些只走 logcat，用户上传的日志里看不到，导致「配对服务已发现但被跳过」
-     * 这类问题完全无从定位。
+     * Diagnostic-log callback injected by AdbPairingFlow, adding discovery/resolve/filtering
+     * decisions to the app's run log. Previously these were written only to logcat and were
+     * absent from uploaded logs, making issues such as "pairing service found but skipped"
+     * impossible to diagnose.
      */
     private var onDiag: ((String) -> Unit)? = null
 
@@ -101,9 +106,10 @@ class AdbMdns(
     }
 
     private fun onServiceFound(info: NsdServiceInfo) {
-        // 去重：同一服务只 resolve 一次。adbd 会重复广播配对服务，
-        // NsdManager 也会对同一服务重复回调 onServiceFound（实测一毫秒内几十次），
-        // 每次 resolveService 都会占用系统 resolve 通道，并发互斥导致回调全部丢失。
+        // Deduplicate: resolve each service only once. adbd may broadcast a pairing service
+        // repeatedly, and NsdManager may call onServiceFound repeatedly for the same service
+        // (dozens of times in a millisecond in testing). Each resolveService call occupies a
+        // system resolve slot; contention can cause every callback to be lost.
         val name = info.serviceName
         if (resolvingService == name) {
             Log.v(TAG, "skip duplicate: $name")
@@ -111,22 +117,23 @@ class AdbMdns(
         }
         resolvingService = name
         Log.i(TAG, "resolving: $name")
-        diag("mDNS 发现服务：$name（开始 resolve）")
+        diag("mDNS service found: $name (resolving)")
         resolveWithRetry(info, retries = 0)
     }
 
-    /** resolve 失败自动重试（NsdManager 的 resolve 偶发失败，重试通常能成功）。 */
+    /** Retry automatically if resolve fails (NsdManager resolve fails occasionally; retrying usually works). */
     private fun resolveWithRetry(info: NsdServiceInfo, retries: Int) {
         if (!registered) return
         if (retries > MAX_RESOLVE_RETRIES) {
             Log.w(TAG, "resolve gave up: ${info.serviceName}")
-            diag("resolve 放弃（重试 $retries 次仍失败）：${info.serviceName}")
+            diag("Resolve abandoned (still failing after $retries retries): ${info.serviceName}")
             resolvingService = null
             return
         }
         val generation = ++resolveGeneration
-        // 超时兜底：resolve 回调可能静默丢失（无 onResolveFailed 也无 onServiceResolved），
-        // 超时后主动重新 resolve。仅当代数未变（没有更新的 resolve 发起）时执行。
+        // Timeout fallback: a resolve callback may be silently lost (neither onResolveFailed nor
+        // onServiceResolved). Retry after the timeout, only if the generation is unchanged
+        // (no newer resolve has started).
         mainHandler.postDelayed({
             if (registered && resolvingService == info.serviceName && discoveredPort <= 0
                 && generation == resolveGeneration) {
@@ -138,14 +145,21 @@ class AdbMdns(
         nsdManager.resolveService(info, object : NsdManager.ResolveListener {
             override fun onResolveFailed(info: NsdServiceInfo, errorCode: Int) {
                 Log.w(TAG, "resolve failed: ${info.serviceName}, code=$errorCode (retry $retries)")
-                // 延后重试，避免在回调线程里立刻重入
+                if (!registered || generation != resolveGeneration) return
+                // Delay the retry to avoid immediate re-entry on the callback thread.
                 mainHandler.postDelayed({
-                    resolveWithRetry(info, retries + 1)
+                    if (registered && generation == resolveGeneration) {
+                        resolveWithRetry(info, retries + 1)
+                    }
                 }, RESOLVE_RETRY_DELAY_MS)
             }
 
             override fun onServiceResolved(info: NsdServiceInfo) {
-                this@AdbMdns.onServiceResolved(info)
+                if (registered && generation == resolveGeneration) {
+                    this@AdbMdns.onServiceResolved(info)
+                } else {
+                    Log.v(TAG, "ignore stale resolve: ${info.serviceName}")
+                }
             }
         })
     }
@@ -164,7 +178,7 @@ class AdbMdns(
         if (!registered) return
         val host = resolved.host?.hostAddress
         if (host == null) {
-            // 某些 Samsung 设备上 resolved.host 可能为 null，fallback 到 127.0.0.1
+            // On some Samsung devices resolved.host may be null; fall back to 127.0.0.1.
             Log.w(TAG, "resolved.host is null, falling back to 127.0.0.1")
             discoveredPort = resolved.port
             resolvingService = null
@@ -172,10 +186,12 @@ class AdbMdns(
             return
         }
 
-        // 本机检查仅用于日志/参考，不做硬性过滤：
-        // 寄生式架构下宿主可能没有 INTERNET 权限，getNetworkInterfaces() 只返回回环，
-        // 解析出的设备局域网 IP 会因此被误判为"非本机"；而 _adb-tls-* 服务类型本身
-        // 足够唯一（只有开启无线调试配对的设备才广播），误连其他设备的概率极低。
+        // The local-host check is for logging/reference only, not a hard filter:
+        // in the parasitic architecture, the host may lack INTERNET permission, causing
+        // getNetworkInterfaces() to return only loopback addresses and the device's LAN IP
+        // to be misclassified as "non-local". The _adb-tls-* service types are unique enough
+        // (only devices with wireless-debugging pairing enabled broadcast them), so connecting
+        // to another device is highly unlikely.
         val isLocal = runCatching {
             NetworkInterface.getNetworkInterfaces()?.asSequence()
                 ?.any { netIf ->
@@ -185,13 +201,13 @@ class AdbMdns(
                 } ?: false
         }.getOrDefault(false)
 
-        // 端口占用探测（诊断用，**不再据此丢弃服务**）。
+        // Probe whether the port is occupied (diagnostic only; **do not discard the service**).
         //
-        // 历史教训 893c275：这类"过滤过严"曾让第二条通知（输入配对码）完全不出现，
-        // 用户永远卡在「搜索中」，且没有任何可恢复路径。
-        // 而误接受一个过期服务的代价小得多：用户输入配对码后会 ECONNREFUSED，
-        // onPairCodeReceived 里有「提示 + 自动重启搜索」的兜底 —— 可恢复。
-        // 两害相权取可恢复的那个，所以这里只记录、不 return。
+        // Historical lesson 893c275: overly strict filtering once prevented the second notification
+        // (enter pairing code) from appearing, leaving users stuck at "Searching" with no recovery.
+        // Accepting a stale service has a much lower cost: after the user enters a code, it returns
+        // ECONNREFUSED, and onPairCodeReceived reports the issue and restarts discovery automatically.
+        // Prefer the recoverable failure, so record the result here but do not return.
         val isPortBusy = try {
             ServerSocket().use { sock ->
                 sock.bind(InetSocketAddress("127.0.0.1", resolved.port), 1)
@@ -201,10 +217,10 @@ class AdbMdns(
             true
         }
         if (!isPortBusy) {
-            diag("提示：127.0.0.1:${resolved.port} 可自由 bind（adbd 未在此接口监听或是时序竞态）；仍继续交给配对流程判定")
+            diag("Note: 127.0.0.1:${resolved.port} is available to bind (adbd is not listening on this interface or this is a timing race); continuing and letting the pairing flow decide")
         }
 
-        diag("mDNS 解析成功：${resolved.serviceName} host=$host port=${resolved.port} 本机=$isLocal 端口占用=$isPortBusy")
+        diag("mDNS resolved: ${resolved.serviceName} host=$host port=${resolved.port} local=$isLocal portOccupied=$isPortBusy")
         discoveredPort = resolved.port
         resolvingService = null
         onServiceDiscovered(host, resolved.port)

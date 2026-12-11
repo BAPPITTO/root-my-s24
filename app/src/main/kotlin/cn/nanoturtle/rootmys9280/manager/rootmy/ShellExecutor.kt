@@ -3,27 +3,28 @@ package cn.nanoturtle.rootmys9280.manager.rootmy
 import java.io.InputStream
 
 /**
- * Shell 权限执行器抽象：以 uid 2000 (shell) 权限执行命令。
+ * Shell-privilege executor abstraction: execute commands with uid 2000 (shell) permissions.
  *
- * 两个实现：
- * - [ShizukuController]：经 Shizuku binder（需装 Shizuku App + adb 授权启动）
- * - [AdbWirelessController]：经无线调试 adb 通道（Android 11+ 无线调试直连授权）
+ * Two implementations:
+ * - [ShizukuController]: through the Shizuku binder (requires the Shizuku app and ADB-authorized startup).
+ * - [AdbWirelessController]: through the wireless-debugging ADB channel (direct authorization
+ *   via wireless debugging on Android 11+).
  *
- * Root 流程只依赖此接口，不感知具体授权来源。
+ * The root flow depends only on this interface and does not know which authorization method is used.
  */
 interface ShellExecutor {
-    /** 是否已就绪（binder 在 / adb 通道已建立）。 */
+    /** Whether ready (binder connected / ADB channel established). */
     fun isReady(): Boolean
 
-    /** 以 shell 权限启动命令，返回进程（流式输出）。 */
+    /** Start a command with shell permissions and return its process (streaming output). */
     fun exec(cmd: Array<String>, env: Array<String>? = null, dir: String? = null): Process
 
-    /** 执行单条命令，返回合并输出（失败时返回空串）。 */
+    /** Execute one command and return combined output (empty string on failure). */
     fun capture(cmd: Array<String>): String
 
-    /** 执行 shell 脚本，返回 (退出码, 输出)。 */
+    /** Execute a shell script and return (exit code, output). */
     fun shell(cmd: String): Pair<Int, String>
 
-    /** 把流写入远程路径（先删旧文件再 cat，最后 chmod）。 */
+    /** Write a stream to a remote path (remove any old file, then cat, then chmod). */
     fun writeFile(remotePath: String, mode: String, source: InputStream)
 }

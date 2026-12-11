@@ -14,8 +14,8 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 /**
- * Shizuku 控制器：通过 Shizuku 以 shell 权限执行命令。
- * 使用前提：手机已安装并启动 Shizuku（无线/有线 ADB 授权）。
+ * Shizuku controller: execute commands with shell permissions through Shizuku.
+ * Prerequisite: Shizuku is installed and running on the device (authorized through wireless or wired ADB).
  */
 object ShizukuController : ShellExecutor {
     private const val PERMISSION_REQUEST_CODE = 0x5352
@@ -69,14 +69,14 @@ object ShizukuController : ShellExecutor {
 
     override fun isReady(): Boolean = isGranted()
 
-    /** 以 shell 权限执行命令，返回进程。 */
+    /** Execute a command with shell permissions and return the process. */
     override fun exec(cmd: Array<String>, env: Array<String>?, dir: String?): Process {
         val binder = Shizuku.getBinder()
             ?: throw IllegalStateException("Shizuku binder unavailable")
         return RemoteProcess(IShizukuService.Stub.asInterface(binder).newProcess(cmd, env, dir))
     }
 
-    /** 执行单条命令，返回合并输出（失败时返回空串）。 */
+    /** Execute one command and return combined output (empty string on failure). */
     override fun capture(cmd: Array<String>): String {
         val process = exec(cmd)
         return try {
@@ -87,7 +87,7 @@ object ShizukuController : ShellExecutor {
         }
     }
 
-    /** 执行 shell 脚本，返回 (退出码, 输出)。 */
+    /** Execute a shell script and return (exit code, output). */
     override fun shell(cmd: String): Pair<Int, String> {
         val process = exec(arrayOf("/system/bin/sh", "-c", cmd))
         return try {
@@ -99,10 +99,10 @@ object ShizukuController : ShellExecutor {
     }
 
     /**
-     * 并发读取 stdout + stderr，避免单流阻塞死锁：
-     * 若命令先写满 stderr 管道缓冲（64KB）再写 stdout，顺序读取会在
-     * stdout 的 readText() 处永久阻塞（stderr 无人消费 → 进程不退出）。
-     * 两个线程同时读两条流可彻底规避。
+     * Read stdout and stderr concurrently to avoid a deadlock on either stream:
+     * if a command fills the stderr pipe buffer (64 KB) before writing to stdout, sequential
+     * reads block forever at stdout's readText() (stderr is not consumed, so the process never exits).
+     * Reading both streams on separate threads avoids this entirely.
      */
     private fun readAllStreams(process: Process): String {
         val stdout = StringBuilder()
@@ -142,7 +142,7 @@ object ShizukuController : ShellExecutor {
             process.outputStream.use { output ->
                 source.use { input -> input.copyTo(output, DEFAULT_BUFFER_SIZE) }
             }
-            // 收集 stderr 用于诊断
+            // Capture stderr for diagnostics.
             val errorReader = process.errorStream.bufferedReader()
             Thread {
                 errorReader.forEachLine { err.append(it).append('\n') }
@@ -158,18 +158,19 @@ object ShizukuController : ShellExecutor {
     }
 
     /**
-     * 暂存失败时的现场取证。
+     * Capture diagnostic evidence when staging fails.
      *
-     * 线上曾出现「卡在 [2/5] 推送」但日志里只有一句
-     * `sh: can't create ...: Permission denied`，无法判断是目录不可写、还是旧文件
-     * 属主/标签不对（后者的 `rm -f` 会静默失败，因为 rm 的 stderr 被 2>/dev/null 吞了）。
-     * 这里把 uid/selinux 上下文、目录权限、目标文件属主一并带回云端日志。
+     * In a reported failure, the process stalled at "[2/5] Push" and the only log was
+     * `sh: can't create ...: Permission denied`. It was impossible to tell whether the directory
+     * was unwritable or the existing file had the wrong owner/label (in the latter case,
+     * `rm -f` failed silently because rm's stderr was redirected to /dev/null).
+     * Include the UID/SELinux context, directory permissions, and target-file owner in the uploaded log.
      */
     private fun stagingDiagnostics(remotePath: String): String {
         return try {
             val dir = remotePath.substringBeforeLast('/')
             val (_, out) = shell("id 2>&1; ls -ld '$dir' 2>&1; ls -l '$remotePath' 2>&1")
-            if (out.isBlank()) "" else " | 现场: " + out.trim().replace('\n', ';')
+            if (out.isBlank()) "" else " | Diagnostics: " + out.trim().replace('\n', ';')
         } catch (_: Throwable) {
             ""
         }

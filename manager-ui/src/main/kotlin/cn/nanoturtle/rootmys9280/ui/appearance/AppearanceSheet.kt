@@ -100,8 +100,9 @@ fun AppearanceSheet(
 
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
         LocalDialogLocalizer.current {
-            // LazyColumn：与 sheet 的 anchoredDraggable 手势正确协调（verticalScroll 在全屏
-            // 展开时会把顶部点击事件让给 sheet 拖拽层，导致 SegmentedButton 等控件无法点击）
+            // LazyColumn coordinates correctly with the sheet's anchoredDraggable gesture.
+            // When expanded full-screen, verticalScroll hands top-area taps to the sheet drag
+            // layer, preventing controls such as SegmentedButton from receiving clicks.
             androidx.compose.foundation.lazy.LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()

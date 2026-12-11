@@ -74,7 +74,7 @@ fun LocalizedContent(content: @Composable () -> Unit) {
     ) {
         // The whole app is about to say something different, and a cut makes that read as a
         // glitch. Crossfading it makes the change look like the thing the user just asked for.
-@Suppress("UnusedContentLambdaTargetStateParameter")  // 语言切换动画不需要按 targetState 区分内容
+@Suppress("UnusedContentLambdaTargetStateParameter")  // The language-switch animation does not need content to vary by targetState.
         AnimatedContent(
             targetState = tag,
             transitionSpec = {
@@ -185,9 +185,9 @@ fun Locale.nativeName(): String =
  *
  * `DateFormat.getDateInstance()` reads `Locale.getDefault()`, which is the *process* default — the
  * host application's, and unaffected by the in-composition override. Without this a reader who has
- * chosen 中文 still gets "29 janv. 2026" beside it.
+ * a selected Chinese locale still gets "29 janv. 2026" beside it.
  */
 @Composable
-@Suppress("NonObservableLocale")  // 兜底分支（locales 为空）几乎不可达；主路径 LocalConfiguration 是可观察的
+@Suppress("NonObservableLocale")  // The fallback branch (empty locales) is almost unreachable; LocalConfiguration is observable on the main path.
 fun currentLocale(): Locale =
     LocalConfiguration.current.locales.takeIf { it.size() > 0 }?.get(0) ?: Locale.getDefault()

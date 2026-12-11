@@ -25,8 +25,9 @@ import cn.nanoturtle.rootmys9280.ui.ToggleRow
 import cn.nanoturtle.rootmys9280.ui.appearance.AppearanceSheet
 
 /**
- * 外观设置弹层（Vector HomeAppearanceSheet 同款）：
- * 共享 AppearanceSheet（主题/配色/页头动效/OLED）+ 导航 section（悬浮导航、重新排列面板）。
+ * Appearance settings sheet (matching Vector's HomeAppearanceSheet):
+ * shared AppearanceSheet (theme/color/header animation/OLED) + navigation section (floating
+ * navigation, rearrange panels).
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

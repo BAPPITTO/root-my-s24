@@ -98,7 +98,7 @@ Auto-save log</string>
     <string name="rootflow_firmware_no_match">No matching firmware found</string>
     <string name="rootflow_firmware_tested">tested</string>
     <string name="rootflow_firmware_unknown">unknown</string>
-    <!-- KSU 驱动版本选择与载荷在线状态（服务端 payloads.php 下发） -->
+    <!-- KSU driver version selection and online payload status (provided by the server's payloads.php). -->
     <string name="rootflow_ksu_label">KSU version</string>
     <string name="rootflow_ksu_using">KSU: %1$s</string>
     <string name="rootflow_ksu_tab_title">KernelSU driver version</string>
@@ -409,7 +409,7 @@ Auto-save log</string>
     <string name="status_driver_only">Driver loaded, su unavailable</string>
     <string name="status_driver_only_lateload">Driver loaded (late-load), su not ready — grant root to apps in the KernelSU Manager</string>
 
-    <!-- KSU 状态详情（点状态徽章弹出） -->
+    <!-- KSU status details (opened by tapping the status badge). -->
     <string name="status_active_lateload">Active (late-load)</string>
     <string name="status_driver_stale">Stale driver entry — KernelSU is not actually loaded</string>
     <string name="ksu_detail_title">KernelSU status details</string>

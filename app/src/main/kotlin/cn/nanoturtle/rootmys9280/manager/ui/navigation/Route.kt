@@ -43,7 +43,7 @@ sealed interface TopLevelRoute : Route {
     @Serializable data object About : TopLevelRoute
 }
 
-/** 公告列表页（主页「查看全部」入口进入） */
+/** Announcement list page (opened from "View all" on the home page). */
 @Serializable data object Announcements : Route
 
 @Serializable data object LogTrace : Route
@@ -51,16 +51,17 @@ sealed interface TopLevelRoute : Route {
 /** URL shown in the built-in viewer rather than handed to a browser. */
 @Serializable data class Web(val url: String) : Route
 
-/** 捐赠页：展示收款二维码。 */
+/** Donation page: show payment QR codes. */
 @Serializable data object Donate : Route
 
-/** 隐私政策：渲染打包进 assets 的隐私政策 Markdown。 */
+/** Privacy policy: render the Markdown policy bundled in assets. */
 @Serializable data object Privacy : Route
 
-/** 必读指南：临时 root 的原理与变砖警告，「关于」页可反复进入。 */
+/** Required guide: how temporary root works and warnings about bricking; available anytime
+ * from the About page. */
 @Serializable data object Wiki : Route
 
-/** 问题反馈：选项化收集关键信息，便于定位。 */
+/** Feedback: collect key diagnostic details through selectable options. */
 @Serializable data object Feedback : Route
 
 /**

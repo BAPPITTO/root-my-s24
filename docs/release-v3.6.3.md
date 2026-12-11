@@ -1,45 +1,45 @@
 # v3.6.3
 
-这次主要是"反馈闭环"和 98260 路径的收尾。
+This release focuses on closing the feedback loop and finishing the 98260 path.
 
-## 0x00 运行日志：本地存档 + 日志编号
+## 0x00 Run logs: local archives + log IDs
 
-以前日志只存在内存里，App 一杀、一重启就没了，用户反馈时也拿不到任何能引用的东西（服务器那条链接只有我们自己看得到）。
+Previously, logs existed only in memory and disappeared when the app was killed or the device rebooted. Users also had nothing they could cite when reporting an issue (the server link was visible only to us).
 
-现在每轮运行结束都会：
-- 把本轮日志写到本机 `filesDir/runlogs/<时间戳>_<编号>.log`，保留最近 30 条
-- 分配一个短编号（当时取 RUN-ID 前 8 位，如 `3fa9c1d2`；**编号取法已变更**，见 v3.6.4+：改为尾部毫秒 8 位，保证每轮唯一）
-- 日志里多一行：`◆ 本地日志编号: xxxxxxxx`
+Now, after each run:
+- The run log is written to the device at `filesDir/runlogs/<timestamp>_<id>.log`; the most recent 30 are retained
+- A short ID is assigned (at the time, the first 8 characters of RUN-ID, e.g. `3fa9c1d2`; **the ID format has changed** in v3.6.4+: it now uses the last 8 millisecond digits to ensure a unique ID for each run)
+- The log includes an additional line: `◆ Local log ID: xxxxxxxx`
 
-运行日志页新增：
-- **「复制编号」**按钮
-- **「本机历史日志(N)」**卡片：展开后列出最近 10 条（编号 / 时间 / 结果），可点开查看完整日志、复制编号
+The Run Logs page now includes:
+- A **"Copy ID"** button
+- A **"Local log history (N)"** card: expand it to see the 10 most recent logs (ID / time / result), open a full log, or copy its ID
 
-以后再收到反馈，贴编号就行，不用再要服务器链接。
+For future feedback, users can simply include the ID; there is no need to request a server link.
 
-## 0x01 「禁用 KSU 模块」在 98260 路径生效
+## 0x01 "Disable KSU modules" now works on the 98260 path
 
-issue #35：开关只在 GhostLock(43499) 路径实现，98260 路径没读，等于没开。
+Issue #35: The setting had been implemented only on the GhostLock (43499) path and was not read by the 98260 path, so it had no effect there.
 
-现在的做法：
-- AIDL 增加 `setDisableModules(boolean)`，UserService 写标记文件
-- action 脚本在 `ksud late-load` **之前**（UMH root 上下文）把 `/data/adb/modules`、`modules_update` 改名为 `*.rms24bak`，late-load 后恢复
-- 文件不丢，只是本次会话不加载模块
+The new implementation:
+- Adds `setDisableModules(boolean)` to AIDL; UserService writes a marker file
+- **Before** `ksud late-load`, the action script (in the UMH root context) renames `/data/adb/modules` and `modules_update` to `*.rms24bak`, then restores them after late-load
+- No files are lost; modules are simply not loaded for this session
 
-## 0x02 3.2.5 路径最终确认
+## 0x02 Final confirmation of the 3.2.5 path
 
-实机确认（SM-S9280 EZIF）：
-- 3.2.5 + ephemeral：root 正常
-- 软重启不再硬重启
-- 软重启后 Vector / Zygisk 能正常加载
+Verified on a real device (SM-S9280 EZIF):
+- 3.2.5 + ephemeral: root works normally
+- Soft reboot no longer causes a hard reboot
+- Vector / Zygisk load normally after a soft reboot
 
-3.3.0 仍是实验档：stock 模块在 6.1.162 上偶发 system_server 崩溃循环 → RescueParty → 整机重启；98260 引擎不推荐。
+3.3.0 remains experimental: stock modules can occasionally cause a system_server crash loop on 6.1.162 → RescueParty → full-device reboot; it is not recommended for the 98260 engine.
 
-## 0x03 其他
+## 0x03 Other
 
-- README 重整（引擎优先、最新版本区、BakaSU 后移、驱动说明纠正）
-- 新 banner（Swiss 21:9，2100×900）
-- GitHub issue 模板：bug 报告要求填「日志编号」，成功反馈字段对齐机型表
-- EZJ1（S9280ZHS6EZJ1 / S928BXXS6EZJ1）与 EZIF 同内核构建 `34343818`，用 98260 + 3.2.5 即可
+- Reorganized README (engine-first layout, latest-version section, BakaSU moved lower, driver notes corrected)
+- New banner (Swiss 21:9, 2100×900)
+- GitHub issue templates: bug reports now require a log ID, and success-report fields match the model table
+- EZJ1 (`S9280ZHS6EZJ1` / `S928BXXS6EZJ1`) shares kernel build `34343818` with EZIF and works with 98260 + 3.2.5
 
-NanoTurtle,2026/11/10
+NanoTurtle, 2026/11/10

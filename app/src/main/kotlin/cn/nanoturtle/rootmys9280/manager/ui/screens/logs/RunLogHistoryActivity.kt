@@ -48,9 +48,9 @@ import cn.nanoturtle.rootmys9280.manager.ui.theme.LocalizedContent
 import cn.nanoturtle.rootmys9280.manager.ui.theme.VectorTheme
 
 /**
- * 本机历史运行日志页（从运行日志页工具栏的「历史日志」按钮进入）。
+ * Local run-log history page (opened by the "Log history" button on the run-log toolbar).
  *
- * 存档读写都在 [RunLogStore]：点条目看全文，可复制编号。
+ * [RunLogStore] handles archive reads/writes; tap an entry to view the full log or copy its ID.
  */
 class RunLogHistoryActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -79,7 +79,7 @@ private fun RunLogHistoryContent(onBack: () -> Unit) {
                 title = { Text(stringResource(R.string.logs_history_title, entries.size)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
                 },
             )

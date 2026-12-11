@@ -1,8 +1,9 @@
 /*
- * SHA-256 与 HMAC-SHA256（FIPS 180-4 / RFC 2104）。
+ * SHA-256 and HMAC-SHA256 (FIPS 180-4 / RFC 2104).
  *
- * 用途单一：给 ESP 包算 ICV（HMAC-SHA256，按 SA 的 alg_trunc_len 截断）。
- * 因此只暴露一个 HMAC 入口，内部状态结构不对外。
+ * Single-purpose: calculate the ICV for ESP packets (HMAC-SHA256, truncated according
+ * to the SA's alg_trunc_len). Therefore, only an HMAC entry point is exposed; the
+ * internal state structure remains private.
  */
 #include "dfr_sha256.h"
 
@@ -119,7 +120,7 @@ void dfr_hmac_sha256(const uint8_t *key, size_t key_len,
     uint8_t k[64];
     memset(k, 0, sizeof(k));
     if (key_len > 64) {
-        sha256(key, key_len, k); /* 长密钥先哈希 */
+        sha256(key, key_len, k); /* Hash long keys first. */
     } else {
         memcpy(k, key, key_len);
     }

@@ -8,7 +8,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import cn.nanoturtle.rootmys9280.manager.data.repository.LaunchShortcut
 import cn.nanoturtle.rootmys9280.manager.di.ServiceLocator
-import cn.nanoturtle.rootmys9280.manager.rootmy.AdbPairingFlow
 import cn.nanoturtle.rootmys9280.manager.rootmy.UpdateChecker
 import cn.nanoturtle.rootmys9280.manager.ui.navigation.DeepLink
 import cn.nanoturtle.rootmys9280.manager.ui.screens.splash.SplashGate
@@ -69,9 +68,6 @@ class MainActivity : ComponentActivity() {
         // platform keeps answering with the intent this activity was *created* with, so a rotation
         // offers a destination the reader may have left behind hours ago.
         DeepLink.offerFromCreate(intent)
-        // 无线调试通知配对：通知上的 RemoteInput 结果通过 ClipData 随 intent 送达。
-        // 在 onCreate 与 onNewIntent 两处都转发，覆盖冷启动与进程存活两种路径。
-        AdbPairingFlow.handleIntent(this, intent)
 
         setContent { LocalizedContent { VectorTheme { SplashGate { VectorApp() } } } }
     }
@@ -100,7 +96,6 @@ class MainActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         DeepLink.offerFromNewIntent(intent)
-        AdbPairingFlow.handleIntent(this, intent)
     }
 
     /**
@@ -122,9 +117,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // 更新下载的收尾：完成广播可能发生在离开设置页、甚至 app 被关掉之后，
-        // 所以每次回到前台都查一次真实状态补上（两处 bug 的兜底路径）。
-        // 查状态 + 校验 sha256 放 IO 线程；拉起安装器必须回主线程。
+        // Finalize update downloads: the completion broadcast may arrive after leaving Settings
+        // or even after the app is closed, so check the actual status on every return to the
+        // foreground (fallback for both bugs).
+        // Query status and verify SHA-256 on an I/O thread; return to the main thread to launch
+        // the installer.
         if (!UpdateChecker.hasPending(this)) return
         lifecycleScope.launch {
             val done = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {

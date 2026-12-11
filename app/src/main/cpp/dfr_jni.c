@@ -1,8 +1,9 @@
 /*
- * JNI 门面：把 xfrm/splice 这些只有 native 才能做的事暴露给 Kotlin。
+ * JNI facade: expose xfrm/splice operations, which require native code, to Kotlin.
  *
- * 状态很轻：引擎的密钥与 ICV 长度是单例使用，设置一次即可；
- * 其余（SPI、seq、fd）由 Kotlin 侧持有并逐次传入，便于上层做自校准与回滚。
+ * State is minimal: the engine's key and ICV length are singleton-scoped and set once;
+ * Kotlin owns the rest (SPI, seq, fd) and passes them in per call, allowing higher layers
+ * to calibrate and roll back.
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -35,7 +36,7 @@ static void copy_out(JNIEnv *env, jbyteArray src, uint8_t *dst, size_t max, size
     *out_len = (size_t)n;
 }
 
-/** 设置密钥与 ICV 截断长度。返回 0 或负 errno。 */
+/** Set the key and ICV truncation length. Returns 0 or negative errno. */
 JNIEXPORT jint JNICALL
 Java_cn_nanoturtle_rootmys9280_manager_rootmy_dirtyfrag_DirtyFragNative_nativeInit(
         JNIEnv *env, jclass cls, jbyteArray aesKey, jbyteArray authKey, jint truncBits) {
@@ -51,7 +52,7 @@ Java_cn_nanoturtle_rootmys9280_manager_rootmy_dirtyfrag_DirtyFragNative_nativeIn
     return 0;
 }
 
-/** 建 SA。返回 0 或负 errno。 */
+/** Create an SA. Returns 0 or negative errno. */
 JNIEXPORT jint JNICALL
 Java_cn_nanoturtle_rootmys9280_manager_rootmy_dirtyfrag_DirtyFragNative_nativeSaAdd(
         JNIEnv *env, jclass cls, jint spi, jint encapPort) {
@@ -61,7 +62,7 @@ Java_cn_nanoturtle_rootmys9280_manager_rootmy_dirtyfrag_DirtyFragNative_nativeSa
                       g_trunc_bits, (uint16_t)encapPort);
 }
 
-/** 删 SA。 */
+/** Delete an SA. */
 JNIEXPORT jint JNICALL
 Java_cn_nanoturtle_rootmys9280_manager_rootmy_dirtyfrag_DirtyFragNative_nativeSaDel(
         JNIEnv *env, jclass cls, jint spi) {
@@ -69,7 +70,7 @@ Java_cn_nanoturtle_rootmys9280_manager_rootmy_dirtyfrag_DirtyFragNative_nativeSa
     return dfr_sa_del((uint32_t)spi);
 }
 
-/** 开绑定在 127.0.0.1:port 且声明 UDP_ENCAP 的接收 socket，返回 fd 或负 errno。 */
+/** Open a receive socket bound to 127.0.0.1:port with UDP_ENCAP declared; returns fd or negative errno. */
 JNIEXPORT jint JNICALL
 Java_cn_nanoturtle_rootmys9280_manager_rootmy_dirtyfrag_DirtyFragNative_nativeOpenEncapSocket(
         JNIEnv *env, jclass cls, jint port) {
@@ -77,7 +78,7 @@ Java_cn_nanoturtle_rootmys9280_manager_rootmy_dirtyfrag_DirtyFragNative_nativeOp
     return dfr_open_encap_socket((uint16_t)port);
 }
 
-/** 开一个绑定在回环 srcPort、connect 到回环 dstPort 的普通 UDP 发送 socket。 */
+/** Open a regular UDP send socket bound to loopback srcPort and connected to loopback dstPort. */
 JNIEXPORT jint JNICALL
 Java_cn_nanoturtle_rootmys9280_manager_rootmy_dirtyfrag_DirtyFragNative_nativeOpenSenderSocket(
         JNIEnv *env, jclass cls, jint srcPort, jint dstPort) {
@@ -109,10 +110,11 @@ Java_cn_nanoturtle_rootmys9280_manager_rootmy_dirtyfrag_DirtyFragNative_nativeOp
 }
 
 /**
- * 用 16 字节块改写文件页缓存（原语本体）。
+ * Rewrite file page-cache contents in 16-byte blocks (the primitive itself).
  *
- * 按**路径**而不是 fd：原语只需要只读打开目标文件，让 native 自己 open
- * 可以免掉 Java FileDescriptor → int 的转换（那条路在 Android 上没有公开 API）。
+ * Use a **path** rather than an fd: the primitive only needs read-only access to the target
+ * file, so native code can open it itself. This avoids converting Java FileDescriptor to int
+ * (Android exposes no public API for that).
  */
 JNIEXPORT jint JNICALL
 Java_cn_nanoturtle_rootmys9280_manager_rootmy_dirtyfrag_DirtyFragNative_nativeWriteBlock16(
@@ -139,7 +141,7 @@ Java_cn_nanoturtle_rootmys9280_manager_rootmy_dirtyfrag_DirtyFragNative_nativeWr
     return rc;
 }
 
-/** 关闭 fd（供 Kotlin 侧统一释放）。 */
+/** Close an fd (released uniformly by the Kotlin side). */
 JNIEXPORT jint JNICALL
 Java_cn_nanoturtle_rootmys9280_manager_rootmy_dirtyfrag_DirtyFragNative_nativeClose(
         JNIEnv *env, jclass cls, jint fd) {

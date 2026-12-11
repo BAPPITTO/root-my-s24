@@ -14,19 +14,19 @@
 -keep class cn.nanoturtle.rootmys9280.ipc.** { *; }
 -keep class rikka.parcelablelist.** { *; }
 
-# libadb.so（提取自 Shizuku 13.6.0）的 JNI_OnLoad 用**硬编码类名**
-# FindClass("moe/shizuku/manager/adb/PairingContext") 来 RegisterNatives。
-# Kotlin 侧虽有引用，但不足以让 R8 保住原始类名：一旦被重命名，
-# FindClass 返回 null，RegisterNatives 立刻触发
+# JNI_OnLoad in libadb.so (extracted from Shizuku 13.6.0) uses the **hardcoded class name**
+# FindClass("moe/shizuku/manager/adb/PairingContext") to call RegisterNatives.
+# A Kotlin reference alone is insufficient to make R8 preserve the original class name:
+# if renamed, FindClass returns null and RegisterNatives immediately triggers
 #   JNI DETECTED ERROR IN APPLICATION: java_class == null
-# 进程直接 SIGABRT（tombstone 里可见），用户看到的是「输入配对码后 App 闪退」。
-# 凡「native 按字符串找类」的类都必须显式 keep 原名。
+# causing SIGABRT (visible in the tombstone); users see the app crash after entering a pairing code.
+# Any class looked up by name from native code must explicitly keep its original name.
 -keep class moe.shizuku.manager.adb.** { *; }
 
-# JNI 按「类名 + 方法名」查找 native 实现（Java_<包>_<类>_<方法>），
-# 一旦这两个名字被 R8 改写，第一次调用 native 方法就抛 UnsatisfiedLinkError
-# —— 库本身其实 loadLibrary 成功了，报错信息会极具误导性。
-# 这类「按字符串跨语言解析」的符号必须保名。
+# JNI looks up native implementations by "class name + method name" (Java_<package>_<class>_<method>).
+# If R8 rewrites either name, the first native call throws UnsatisfiedLinkError,
+# even though the library itself loaded successfully; the error message is misleading.
+# Symbols resolved by name across languages must retain their names.
 -keepclasseswithmembernames class cn.nanoturtle.rootmys9280.manager.rootmy.dirtyfrag.DirtyFragNative {
     native <methods>;
 }

@@ -42,10 +42,12 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AlertDialog
 
 /**
- * 运行日志 tab：完整展示免解锁 Root 流程输出（详细/粗略切换、导出、清空）。
+ * Run-log tab: show the complete output of the unlock-free root flow (detailed/brief toggle,
+ * export, and clear).
  */
 @Composable
 fun LogsScreen(
@@ -75,7 +77,12 @@ fun LogsScreen(
             modifier = Modifier.padding(top = 24.dp),
         )
         Row(
-            modifier = Modifier.fillMaxWidth(),
+            modifier =
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(bottom = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             TextButton(onClick = { brief = !brief }) {
@@ -144,7 +151,8 @@ fun LogsScreen(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 itemsIndexed(shown) { index, line ->
-                    // 大小圆角分组：首行上大圆角、末行下大圆角、中间收小
+                    // Grouped with large/small corner radii: large at the top of the first row
+                    // and bottom of the last row, smaller in between.
                     val isLast = index == shown.lastIndex
                     val container =
                         if (line.summary) MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
@@ -162,13 +170,13 @@ fun LogsScreen(
                     ) {
                         Text(
                             text = line.text,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontFamily = FontFamily.Monospace,
                             fontWeight = if (line.summary) FontWeight.Bold else FontWeight.Normal,
                             color = if (line.summary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp, vertical = 4.dp),
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
                         )
                     }
                 }

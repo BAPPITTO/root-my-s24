@@ -7,46 +7,50 @@ import android.util.Log
 import java.security.MessageDigest
 
 /**
- * 判断当前这份 APK 是不是**官方构建**。
+ * Determine whether this APK is an **official build**.
  *
- * ## 为什么需要它
+ * ## Why this is needed
  *
- * 这个仓库经常被 fork 出去自行编译、自行发布。那些版本如果没改上传地址，
- * 会把运行统计（成功率等）一起提交到官方服务器，与真实数据混在一起 ——
- * 服务器此前无法分辨，因为上传字段里只有机型/系统/版本号，没有身份信息。
+ * This repository is frequently forked for self-compilation and self-release. If those builds
+ * do not change the upload endpoint, their runtime statistics (success rate, etc.) are sent to
+ * the official server and mixed with genuine data. Previously, the server could not distinguish
+ * them because uploads contained only the device model, system, and version, with no identity data.
  *
- * ## 为什么用签名而不是别的
+ * ## Why use the signature instead
  *
- * 判据必须在**客户端无法伪造成官方**的前提下可用：
+ * The criterion must be usable while remaining **impossible for clients to forge as official**:
  *
- * | 判据 | fork 能否伪造 |
+ * | Criterion | Can a fork forge it? |
  * |---|---|
- * | 包名 | 能（改 applicationId 即可） |
- * | 版本号 / 构建 hash | 能（随便写） |
- * | 编译期注入的常量 | 能（改源代码即可） |
- * | **APK 签名证书** | **不能**（没有官方 keystore） |
+ * | Package name | Yes (change applicationId) |
+ * | Version / build hash | Yes (set it to anything) |
+ * | Compile-time constant | Yes (change the source) |
+ * | **APK signing certificate** | **No** (the official keystore is unavailable) |
  *
- * 所以这里读的是**本 APK 的签名证书 SHA-256**，与编译期写死的官方指纹比对。
- * 官方 keystore 不在仓库里，fork 者用自己的签名必然对不上。
+ * This reads the **SHA-256 of this APK's signing certificate** and compares it with the
+ * official fingerprint embedded at compile time. The official keystore is not in the repository,
+ * so a fork signed with its own key cannot match.
  *
- * 注意：这不是安全边界（root 工具本身就在提权），只是为了**让统计数据干净**、
- * 并避免服务端下发的载荷清单与 fork 自带的自制载荷打架。伪造它没有意义。
+ * Note: this is not a security boundary (the root tool itself elevates privileges). It exists
+ * only to **keep the statistics clean** and prevent server-provided payload manifests from
+ * conflicting with custom payloads in forks. Forging it offers no benefit.
  */
 object BuildOrigin {
 
     private const val TAG = "BuildOrigin"
 
     /**
-     * 官方签名证书的 SHA-256 指纹（小写十六进制）。
+     * SHA-256 fingerprint of the official signing certificate (lowercase hexadecimal).
      *
-     * 取自官方 release keystore 签出的 APK：
+     * Obtained from an APK signed with the official release keystore:
      *   CN=S9280Root, O=RootMyS9280, C=CN
-     * 换签名密钥时必须同步更新这个值，否则官方包会被自己判成第三方。
+     * Update this value whenever the signing key changes, or official packages will be
+     * classified as third-party.
      */
     private const val OFFICIAL_CERT_SHA256 =
         "12daafaaa2beea11c6ec6c6353d4899331b0fbe15e17c20c887e0a4510ade9af"
 
-    /** 当前 APK 的签名证书 SHA-256；取不到返回 null。 */
+    /** SHA-256 of the current APK's signing certificate; returns null if unavailable. */
     fun signatureSha256(context: Context): String? = runCatching {
         val pm = context.packageManager
         val info =
@@ -70,21 +74,21 @@ object BuildOrigin {
             .digest(first.toByteArray())
             .joinToString("") { "%02x".format(it) }
     }.getOrElse {
-        Log.w(TAG, "读取签名失败: ${it.message}")
+        Log.w(TAG, "Failed to read signing certificate: ${it.message}")
         null
     }
 
     /**
-     * 是否官方构建。
+     * Whether this is an official build.
      *
-     * 读不到签名时（极少数 ROM/加固环境）**判为第三方**：宁可少统计一份官方数据，
-     * 也不要让不明来源的数据混进去。
+     * If the signature cannot be read (rare ROM/hardening environments), **classify as
+     * third-party**: better to omit official data than mix in data from an unknown source.
      */
     fun isOfficial(context: Context): Boolean {
         val sig = signatureSha256(context) ?: return false
         val ok = sig.equals(OFFICIAL_CERT_SHA256, ignoreCase = true)
         if (!ok) {
-            Log.i(TAG, "非官方签名（${sig.take(16)}…）：将不上报统计、不使用在线载荷清单")
+            Log.i(TAG, "Non-official signature (${sig.take(16)}…): statistics will not be uploaded and the online payload manifest will not be used")
         }
         return ok
     }

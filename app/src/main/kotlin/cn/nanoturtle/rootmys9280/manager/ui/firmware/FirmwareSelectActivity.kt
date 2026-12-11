@@ -66,11 +66,12 @@ import cn.nanoturtle.rootmys9280.manager.ui.theme.LocalizedContent
 import cn.nanoturtle.rootmys9280.manager.ui.theme.VectorTheme
 
 /**
- * 系统版本选择 Activity（独立页面）：
- * 从 RootFlow 的版本卡片进入，列出全部固件范围单选载荷。
+ * System-version selection Activity (standalone page):
+ * opened from the version card in RootFlow; lists payloads for all firmware ranges as radio options.
  *
- * 共享 [ServiceLocator.rootViewModel]（进程级单例），选中即持久化并写入
- * Compose MutableState —— 返回主界面后 RootFlow 自动重绘，无需手动刷新。
+ * Shares [ServiceLocator.rootViewModel] (a process-wide singleton). Selection is persisted
+ * immediately and written to Compose MutableState, so RootFlow redraws automatically when
+ * returning to the main screen; no manual refresh is needed.
  */
 class FirmwareSelectActivity : ComponentActivity() {
 
@@ -98,14 +99,15 @@ private fun FirmwareSelectContent(
 ) {
     val firmwareVersion by vm.firmwareVersionState.collectAsStateWithLifecycle()
     val untestedEnabled by vm.untestedPayloadsEnabled.collectAsStateWithLifecycle()
-    // 在线载荷状态（「已实测」结论 + KSU 版本清单 + 近期成功率）；拉不到就为空，一切走内置默认
+    // Online payload status ("Tested" status + KSU version list + recent success rate).
+    // If unavailable, keep it empty and use built-in defaults.
     val payload by vm.payloadStatus.collectAsStateWithLifecycle()
-    // 进入页面时按 TTL 决定是否刷新（force=false：缓存新鲜就不打扰服务端）
+    // On entry, refresh according to TTL (force=false: do not contact the server if the cache is fresh).
     LaunchedEffect(Unit) { vm.refreshPayloadStatus(force = false) }
     var query by rememberSaveable { mutableStateOf("") }
-    // null = 全部地区；否则只显示该地区
+    // null = all regions; otherwise, show only the selected region.
     var filterRegion by remember { mutableStateOf<RootViewModel.Region?>(null) }
-    // null = 全部机型系列；否则只显示该系列
+    // null = all device families; otherwise, show only the selected family.
     var filterSeries by remember { mutableStateOf<RootViewModel.Series?>(null) }
 
     Scaffold(
@@ -114,7 +116,7 @@ private fun FirmwareSelectContent(
                 title = { Text(stringResource(R.string.rootflow_firmware_label)) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "返回")
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
                     }
                 },
             )
@@ -125,8 +127,8 @@ private fun FirmwareSelectContent(
                 .fillMaxSize()
                 .padding(padding),
         ) {
-            // 自动检测卡（Target 模型第一步）：默认展示"当前设备 + 推荐配置"，
-            // 大部分用户不需要往下翻列表。
+            // Auto-detection card (first step of the Target model): show "current device +
+            // recommended configuration" by default, so most users do not need to scroll.
             val recommended = remember(payload, untestedEnabled, firmwareVersion) {
                 vm.detectRecommendedTarget()
             }
@@ -191,7 +193,7 @@ private fun FirmwareSelectContent(
             }
 
 
-            // MD3 搜索框：全圆角药丸形
+            // MD3 search field: fully rounded pill shape.
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
@@ -216,7 +218,7 @@ private fun FirmwareSelectContent(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(),
             )
-            // 地区筛选（横向滚动，窄屏不溢出）
+            // Region filter (horizontal scrolling; does not overflow on narrow screens).
             LazyRow(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -238,10 +240,11 @@ private fun FirmwareSelectContent(
                     )
                 }
             }
-            // 机型系列筛选（横向滚动）
+            // Device-family filter (horizontal scrolling).
             //
-            // 分系列包（flavor != all）里只有一个系列，这一行没有意义，隐藏掉；
-            // 同时若当前设备机型与包内系列不一致，给一条明确提示，避免用户以为"不支持"。
+            // A series-specific package (flavor != all) contains only one family, so hide this
+            // redundant row. If the current device does not match the package family, show a
+            // clear warning so the user does not mistake it for unsupported firmware.
             val packagedSeries = vm.packagedSeries
             if (packagedSeries != null) {
                 val deviceSeries = RootViewModel.Series.fromModel(Build.MODEL)
@@ -288,7 +291,8 @@ private fun FirmwareSelectContent(
                     }
                 }
             }
-            // 状态来源提示：改了服务端 payloads.json 就能远端改「已实测」与 KSU 清单
+            // Status source notice: editing the server's payloads.json remotely updates the
+            // "Tested" status and KSU list.
             Text(
                 text =
                     stringResource(
@@ -301,12 +305,13 @@ private fun FirmwareSelectContent(
             )
             Spacer(Modifier.height(4.dp))
 
-            // 过滤逻辑：地区 + 机型系列 + KSU 版本 + 搜索关键词（匹配机型/系统版本/固件范围）
-            // 未经测试的载荷仅在设置里启用后才显示
+            // Filters: region + device family + KSU version + search query (device model/system
+            // version/firmware range). Untested payloads appear only when enabled in Settings.
             val normalizedQuery = query.trim().lowercase()
             val allVersions = vm.availableFirmwareVersions
-                // 「已实测」= 服务端结论优先，其次内置值（在线状态可远端上下线）
-                // 用订阅到的快照判断「已实测」：vm.isTested() 内部读的是 .value
+                // "Tested" status: server result first, then built-in value (the server can
+                // remotely enable or disable online status).
+                // Use the subscribed snapshot to determine status: vm.isTested() reads .value internally.
                 .filter { untestedEnabled || (payload.entries[it.name]?.tested ?: it.tested) }
                 .filter { filterRegion == null || it.region == filterRegion }
                 .filter { filterSeries == null || it.series == filterSeries }
@@ -318,7 +323,7 @@ private fun FirmwareSelectContent(
                 }
 
             if (allVersions.isEmpty()) {
-                // 无匹配结果
+                // No matching results.
                 Text(
                     text = stringResource(R.string.rootflow_firmware_no_match),
                     style = MaterialTheme.typography.bodyMedium,
@@ -328,13 +333,13 @@ private fun FirmwareSelectContent(
             } else if (normalizedQuery.isEmpty() && filterRegion == null && filterSeries == null &&
                 true
             ) {
-                // 无搜索词、无筛选 → 按地区分组展示
+                // No query and no filters -> group by region.
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                 ) {
                     item { SelectionTabs(vm = vm, firmwareVersion = firmwareVersion) }
-                    // 兼容范围提示：载荷按构建定标、S24 全系通用，这条最容易被误解，
-                    // 所以放在列表最上面，看条目之前先看到它
+                    // Compatibility notice: payloads are calibrated by build and shared across
+                    // the S24 family. This is easily misunderstood, so show it above the list.
                     item {
                         Surface(
                             modifier =
@@ -363,8 +368,8 @@ private fun FirmwareSelectContent(
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
                             )
                         }
-                        // 冗余收敛（提案 phase 2）：同一份载荷的多个机型/构建只显示一行，
-                        // 需要精确挑选时再展开。
+                        // Reduce redundancy (proposal phase 2): show one row for multiple models /
+                        // builds that use the same payload, expanding only for precise selection.
                         val groups = versions.groupBy { it.engine.name + "|" + it.assetName }
                             .values
                             .sortedWith(
@@ -390,7 +395,7 @@ private fun FirmwareSelectContent(
                     }
                 }
             } else {
-                // 有搜索词或筛选 → 平铺展示（不再分组）
+                // Query or filter applied -> show a flat list (no groups).
                 LazyColumn(
                     modifier = Modifier.fillMaxSize(),
                 ) {
@@ -414,7 +419,8 @@ private fun FirmwareSelectContent(
     }
 }
 
-/** 固件版本列表：每行 系统版本 + 适配机型 + 适配系统范围，大小圆角分组。 */
+/** Firmware-version list: each row shows OS version + supported model + supported OS range,
+ * grouped with large/ small corner radii. */
 @Composable
 private fun TargetGroupCard(
     vm: RootViewModel,
@@ -422,7 +428,8 @@ private fun TargetGroupCard(
     selected: RootViewModel.FirmwareVersion,
     onSelect: (RootViewModel.FirmwareVersion) -> Unit,
 ) {
-    // 同一份载荷（engine + asset）的多个机型/构建合并成一行；展开后仍是原来的单选列表。
+    // Merge multiple models/builds sharing a payload (engine + asset) into one row; expansion
+    // retains the original radio-button list.
     var expanded by rememberSaveable { mutableStateOf(false) }
     val anyTested = versions.any { it.tested }
     val containsSelected = versions.any { it.name == selected.name }
@@ -462,7 +469,7 @@ private fun TargetGroupCard(
                         )
                         Text(
                             text = aliases.take(3).joinToString(" / ") +
-                                if (aliases.size > 3) " 等 ${aliases.size} 个机型" else "",
+                                if (aliases.size > 3) " and ${aliases.size} more models" else "",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 2,
@@ -483,7 +490,7 @@ private fun TargetGroupCard(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = versions.size.toString() + " 个构建",
+                        text = versions.size.toString() + " builds",
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -521,9 +528,10 @@ private fun FirmwareVersionCard(
     selected: RootViewModel.FirmwareVersion,
     onSelect: (RootViewModel.FirmwareVersion) -> Unit,
 ) {
-    // 卡片**自己订阅**所依赖的状态。
-    // 父级重组时 Compose 有可能跳过参数未变的子组件，所以在这里读 vm 的 `.value`
-    // 是不可靠的：会出现"服务端改了已实测标记、界面却不刷新"这类假象。
+    // The card **subscribes to its own** required state.
+    // During parent recomposition, Compose may skip a child whose parameters have not changed,
+    // so reading vm's `.value` here is unreliable and could make the UI appear not to refresh
+    // when the server changes a "Tested" badge.
     val payloadInCard by vm.payloadStatus.collectAsStateWithLifecycle()
     Column(
         modifier = Modifier
@@ -563,15 +571,17 @@ private fun FirmwareVersionCard(
                     )
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        // 系统版本主标题
+                        // Main OS-version title.
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 text = version.label,
                                 style = MaterialTheme.typography.bodyLarge,
                             )
-                            // 实测状态三态：已实测 → 主色徽章；未实测 → 不显示（沿用旧行为）；
-                            // 未知 → 灰色徽章。第三态只出现在「非官方构建 + 服务端清单无记录」，
-                            // 也就是 fork 自带的载荷：既不能冒充官方结论，也不该套用内置 tested。
+                            // Three test-status states: tested -> primary-color badge; untested ->
+                            // hidden (preserving prior behavior); unknown -> gray badge. The third
+                            // state occurs only for "non-official build + no server manifest entry",
+                            // i.e. a fork's own payload: it must not impersonate an official result
+                            // or inherit the built-in tested status.
                             when (vm.testStateOf(version)) {
                                 RootViewModel.PayloadTestState.TESTED -> {
                                     Spacer(Modifier.width(6.dp))
@@ -592,7 +602,7 @@ private fun FirmwareVersionCard(
                                 RootViewModel.PayloadTestState.UNTESTED -> Unit
                             }
                         }
-                        // 适配机型
+                        // Supported device model.
                         Text(
                             text = stringResource(
                                 R.string.rootflow_firmware_device,
@@ -601,7 +611,7 @@ private fun FirmwareVersionCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        // 适配系统范围
+                        // Supported OS range.
                         Text(
                             text = stringResource(
                                 R.string.rootflow_firmware_range,
@@ -610,7 +620,7 @@ private fun FirmwareVersionCard(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        // 服务端补充说明与近期成功率（来自真实运行日志）
+                        // Server-provided notes and recent success rate (from actual run logs).
                         val entry = payloadInCard.entries[version.name]
                         val note = entry?.note.orEmpty()
                         if (note.isNotEmpty()) {
@@ -636,10 +646,10 @@ private fun FirmwareVersionCard(
 }
 
 /**
- * 固件行标题后面的实测状态小徽章。
+ * Tested-status badge displayed after the firmware row title.
  *
- * 只负责画，颜色由调用方决定：已实测用主色，未知用 surfaceVariant（灰），
- * 未实测则干脆不出现 —— 与旧版「只标已实测」的观感保持一致。
+ * This only draws the badge; the caller sets its color: primary for tested, surfaceVariant
+ * (gray) for unknown, and hidden if untested, matching the old behavior of showing only tested.
  */
 @Composable
 private fun TestStateChip(
@@ -661,10 +671,11 @@ private fun TestStateChip(
 }
 
 /**
- * 机型选择页顶部的「KSU 驱动版本 + 提权引擎」选项卡。
+ * "KSU driver version + root engine" option cards at the top of the device-selection page.
  *
- * 从固定区域移进 LazyColumn 顶部：它们和机型列表一起滚动，不然两条选项卡 + 搜索框 +
- * 地区/系列筛选会吃掉半屏，可视区域太小。
+ * Moved from a fixed area to the top of LazyColumn so they scroll with the device list;
+ * otherwise, two option cards + search + region/family filters take up half the screen and
+ * leave too little visible space.
  */
 @Composable
 private fun SelectionTabs(

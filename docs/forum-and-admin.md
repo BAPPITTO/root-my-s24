@@ -1,50 +1,50 @@
-# 讨论区与服务端管理台
+# Forum and Server Admin Panel
 
-> **2026-11-22 起：讨论区已迁移到 Discuz! X3.5（`https://blog.nanoturtle.cn/forum/`）。**
-> 本文档描述的是旧的自研讨论区（现保留在 `/rms24_api/forum.php` 作为存档/回滚）。
-> App 入口不变，`forum_gate.php` 现在返回 `/forum/sso.php?t=<票据>`，Discuz 自动登录；
-> 迁移细节见 [discuz-deployment.md](discuz-deployment.md)。
+> **As of 2026-11-22: the forum has migrated to Discuz! X3.5 (`https://blog.nanoturtle.cn/forum/`).**
+> This document describes the former custom forum (retained at `/rms24_api/forum.php` for archival/rollback purposes).
+> The App entry point is unchanged; `forum_gate.php` now returns `/forum/sso.php?t=<ticket>` for automatic Discuz login.
+> See [discuz-deployment.md](discuz-deployment.md) for migration details.
 
-> 更新日期：2026-09-28
-> 对应文件：`server/forum_gate.php`、`server/forum.php`、`server/forum_db.php`、`announce.php`，以及服务器上的 `admin.php`（不入库）
+> Updated: 2026-09-28
+> Related files: `server/forum_gate.php`, `server/forum.php`, `server/forum_db.php`, `announce.php`, and `admin.php` on the server (not checked in)
 
-这份文档说明 RootMyS24 讨论区的**准入设计、数据结构、审核方式**，以及管理台的构成。
-原则一句话：**APK 里不能有任何秘密**——开源项目的"口令"如果进了客户端，反编译即公开。
+This document describes the RootMyS24 forum's **access design, data structure, moderation process**, and admin panel.
+The guiding principle: **there must be no secrets in the APK**—if an open-source project's "password" is included in the client, decompiling it makes the password public.
 
 ---
 
-## 1. 准入设计：口令 → 短期票据 → 会话
+## 1. Access design: password → short-lived ticket → session
 
 ```
-App（关于 → 讨论区）          服务端                       浏览器/WebView
-  │ 输入口令                   │                              │
-  ├── POST forum_gate.php ────►│ 比对 HMAC(口令) 与存储值      │
-  │                            │ 限速：同 IP+安装标识 10 分钟 20 次
-  │◄── {ok, url: forum.php?t=} ─┤ 票据 = b64(payload).HMAC    │
+App (About → Forum)            Server                       Browser/WebView
+  │ Enter password             │                              │
+  ├── POST forum_gate.php ────►│ Compare HMAC(password) with stored value
+  │                            │ Rate limit: 20 attempts per 10 minutes per IP + install ID
+  │◄── {ok, url: forum.php?t=} ─┤ Ticket = b64(payload).HMAC  │
   │                            │                              │
-  ├───── 打开该 URL（WebView）─────────────────────────────────►│
-                                                              │ 自己验签（同一把 hmac_key）
-                                                              │ 下发会话 cookie rms24f（12h 滑动）
+  ├───── Open this URL (WebView)──────────────────────────────►│
+                                                              │ Verify signature locally (same hmac_key)
+                                                              │ Issue session cookie rms24f (12-hour sliding expiry)
 ```
 
-| 要素 | 说明 |
+| Element | Description |
 |---|---|
-| 口令存储 | 服务端只存 `hash_hmac('sha256', 口令, hmac_key)`，不存明文；改口令不用发版 |
-| 票据 | `base64url({"exp":…,"i":"<install 哈希前12位>"}).HMAC`，默认 30 分钟 |
-| 会话 cookie | `rms24f`，结构与票据相同、12 小时滑动续期——避免 WebView 里票据到期就被踢出去 |
-| 限速 | 口令校验按 IP+安装标识限速；发帖另按标识与 IP 双维度限速 |
-| 身份 | 匿名代号 = 票据里的 `i`（不可反查），发帖可另填昵称 |
-| 客户端离线校验 | **不做**——那等于把可爆破的校验物塞进 APK |
+| Password storage | The server stores only `hash_hmac('sha256', password, hmac_key)`, never the plaintext; changing the password does not require a release |
+| Ticket | `base64url({"exp":…,"i":"<first 12 chars of install hash>"}).HMAC`, 30 minutes by default |
+| Session cookie | `rms24f`, same structure as the ticket, with a 12-hour sliding renewal—prevents users from being logged out when the ticket expires in WebView |
+| Rate limiting | Password checks are rate-limited per IP + install ID; posts are additionally rate-limited by both ID and IP |
+| Identity | Anonymous ID = `i` in the ticket (not reversible); users may enter a separate nickname when posting |
+| Offline client-side validation | **Not implemented**—that would put a brute-forceable verifier in the APK |
 
-部署 `forum_secret.php`（服务器上执行一次，口令换成自己的）：
+Deploy `forum_secret.php` (run once on the server; replace the password with your own):
 
 ```bash
-php -r '$t="你的口令"; $k=bin2hex(random_bytes(32));
+php -r '$t="your-password"; $k=bin2hex(random_bytes(32));
   file_put_contents("forum_secret.php", "<?php\nreturn [\n  \"token_hash\" => \"".hash_hmac("sha256",$t,$k)."\",\n  \"hmac_key\" => \"$k\",\n  \"ticket_ttl\" => 1800,\n  \"session_ttl\" => 43200,\n];\n");
   echo "ok\n";'
 ```
 
-数据库凭据单独放 `db_secret.php`（`forum_db.php` 优先读它，其次读 `forum_secret.php['db']`）：
+Store database credentials separately in `db_secret.php` (`forum_db.php` reads this first, then `forum_secret.php['db']`):
 
 ```php
 <?php
@@ -55,93 +55,93 @@ return [
 ];
 ```
 
-两个文件都 **chmod 600**，且都不进仓库。
+Set both files to **chmod 600** and do not add them to the repository.
 
 ---
 
-## 2. 数据结构（首次访问自动建表）
+## 2. Data structure (tables are created automatically on first access)
 
-| 表 | 用途 | 关键字段 |
+| Table | Purpose | Key fields |
 |---|---|---|
-| `forum_users` | 账号 | `username` 唯一、`pass_hash`（password_hash）、`role`、`banned`、`bio`、`token_version`、计数 |
-| `forum_threads` | 主题 | `topic` 分类、`user_id`（可空=匿名）、`pinned/locked/hidden` 审核位、`views`、`likes`、`posts` |
-| `forum_posts` | 楼层 | `thread_id`、`user_id`、`body`（纯文本）、`likes`、`hidden`、`ip_hash`（仅风控） |
-| `forum_likes` | 点赞 | `(post_id, user_id)` 主键，唯一约束天然防重复点赞 |
-| `forum_bans` | 匿名标识封禁 | `install_hash` 唯一键 + `reason` |
-| `forum_rate` | 限速计数 | `bucket`、`rkey`、`created_at` |
+| `forum_users` | Accounts | Unique `username`, `pass_hash` (`password_hash`), `role`, `banned`, `bio`, `token_version`, counters |
+| `forum_threads` | Threads | `topic` category, `user_id` (nullable = anonymous), moderation flags `pinned/locked/hidden`, `views`, `likes`, `posts` |
+| `forum_posts` | Posts | `thread_id`, `user_id`, `body` (plain text), `likes`, `hidden`, `ip_hash` (abuse prevention only) |
+| `forum_likes` | Likes | `(post_id, user_id)` primary key; the unique constraint prevents duplicate likes |
+| `forum_bans` | Anonymous ID bans | Unique `install_hash` + `reason` |
+| `forum_rate` | Rate-limit counters | `bucket`, `rkey`, `created_at` |
 
-建表由 `rms24_schema()` 幂等完成：**部署 = 上传文件**，不需要手工执行 SQL。
+Tables are created idempotently by `rms24_schema()`: **deployment = upload files**; no manual SQL execution is required.
 
 ---
 
-## 3. 用户系统
+## 3. User system
 
-两层身份并存：**准入层**（口令票据，决定"能不能进"）与**账号层**（用户名密码，决定"以谁发言"）。
+Two identity layers coexist: the **access layer** (password ticket, determines "whether you can enter") and the **account layer** (username and password, determines "who is speaking").
 
-| 能力 | 说明 | 实现要点 |
+| Capability | Description | Implementation notes |
 |---|---|---|
-| 注册 | 需要口令票据；用户名 2–16 字（中文/字母/数字/`_`/`-`，非纯数字，保留字拒绝） | `password_hash(PASSWORD_DEFAULT)`，密码 6–72 位 |
-| 登录 / 退出 | 登录态 = HMAC 签名的 `rms24u` cookie（30 天） | payload `{uid, tv, exp}`，`tv` = `token_version` |
-| 强制下线 | 管理员"强制下线"或用户改密码 → `token_version + 1` | 旧 cookie 立即失效，无需服务端 session 表 |
-| 封禁 | 管理员封禁后**登录直接被拒**（附理由）；未登录仍可浏览 | 另一种封禁是按匿名标识封（`forum_bans`） |
-| 昵称与头像 | 显示用户名；头像由用户名派生色相 + 首字（不依赖外部资源、无需上传） | `forum_avatar()` |
-| 个人主页 | `?v=u&id=N` 公开资料：简介、加入时间、主题/发言/获赞计数、最近主题与回复 | `?v=me` 是本人的设置页 |
-| 点赞 | 每个账号对每楼最多一个赞，可取消 | `forum_likes` 唯一键 + 计数冗余字段 |
-| 自我管理 | 可删除自己的主题/回复（软隐藏，不破坏楼层连续性与审核记录） | 需要登录且为作者本人 |
-| 匿名发言 | 未登录也能发帖，署名"匿名 xxxxxxxx"（install 哈希前 8 位，不可反查） | 兼容旧数据：`user_id` 为空即为匿名 |
+| Registration | Requires a password ticket; usernames are 2–16 characters (Chinese characters, letters, digits, `_`, or `-`; not digits only; reserved words are rejected) | `password_hash(PASSWORD_DEFAULT)`, password 6–72 characters |
+| Login / logout | Login state = HMAC-signed `rms24u` cookie (30 days) | payload `{uid, tv, exp}`, where `tv` = `token_version` |
+| Force logout | Admin selects "Force logout" or user changes password → `token_version + 1` | Old cookies become invalid immediately; no server-side session table needed |
+| Bans | After an admin ban, **login is rejected** (with a reason); browsing remains available while logged out | A separate ban type uses anonymous IDs (`forum_bans`) |
+| Nickname and avatar | Displays the username; avatar hue + initial are derived from the username (no external resources or upload required) | `forum_avatar()` |
+| Profile | `?v=u&id=N` public profile: bio, join date, thread/post/like counts, recent threads and replies | `?v=me` is the user's own settings page |
+| Likes | Each account can like each post at most once and can undo the like | `forum_likes` unique key + denormalized counter field |
+| Self-service | Users can delete their own threads/replies (soft-hidden to preserve thread continuity and moderation records) | Requires the user to be logged in and be the author |
+| Anonymous posting | Logged-out users can post as "Anonymous xxxxxxxx" (first 8 chars of the install hash, not reversible) | Backward-compatible with old data: a null `user_id` means anonymous |
 
-**第一个注册的账号自动成为管理员**（方便单人站长建站后立刻使用），之后注册的都是普通用户。
+**The first registered account automatically becomes an admin** (so a solo site owner can use the site immediately); subsequent registrations are ordinary users.
 
-## 3. 安全与防滥用
+## 3. Security and abuse prevention
 
-- **XSS**：渲染是"先整体转义、再套用极小 Markdown 子集"（围栏代码块、`行内代码`、**粗体**、
-  *斜体*、> 引用、链接、换行），任何情况下都不允许原始 HTML 通过；标题/昵称先 `strip_tags`、再限长
-  （标题 4–80、正文 4–8000）。
-- **CSP**：`script-src 'nonce-…'`（每次请求随机），因此页面里**没有内联事件属性**——删除确认、
-  下拉跳转等都由带 nonce 的脚本接管。
-- **CSRF**：隐藏字段 `csrf = HMAC('csrf|' + 安装代号)`，校验后才落库（封禁判断在它之前，
-  以免被封禁者拿到误导性的 `badcsrf`）。
-- **重复提交**：所有写操作 POST → 302 重定向（PRG），刷新不会重复发帖。
-- **限速**：同标识 20 秒内不能连发主题、15 秒内不能连发回复；主题 6 条/小时、
-  回复 40 条/小时，并有按 IP 的上限（`forum_rate` 表跨进程生效）。
-- **响应头**：`X-Frame-Options: DENY`、`Content-Security-Policy: default-src 'none'`、
+- **XSS**: Rendering first escapes the entire input, then applies a very small Markdown subset (fenced code blocks, `inline code`, **bold**,
+  *italic*, > blockquotes, links, line breaks); raw HTML is never allowed through. Titles/nicknames are passed through `strip_tags` and length-limited
+  (titles 4–80, body 4–8000).
+- **CSP**: `script-src 'nonce-…'` (random per request), so there are **no inline event attributes** on the page—delete confirmations,
+  dropdown navigation, etc. are handled by nonce-bearing scripts.
+- **CSRF**: Hidden field `csrf = HMAC('csrf|' + install ID)`; writes occur only after validation (ban status is checked first
+  to avoid giving banned users a misleading `badcsrf` response).
+- **Duplicate submissions**: All write operations use POST → 302 redirect (PRG), so refreshing does not submit a post again.
+- **Rate limiting**: The same ID cannot create threads more than once every 20 seconds or replies more than once every 15 seconds; limits are 6 threads/hour
+  and 40 replies/hour, with additional per-IP limits (`forum_rate` applies across processes).
+- **Response headers**: `X-Frame-Options: DENY`, `Content-Security-Policy: default-src 'none'`,
   `Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`。
 
 ---
 
-## 4. 管理台（`admin.php`，服务器端专用）
+## 4. Admin panel (`admin.php`, server-side only)
 
-- **设计系统**：一套 CSS 令牌（暗色为默认、随系统切亮色），吸顶顶栏 + 吸顶分区导航
-  （滚动到哪段点亮哪个 chip），卡片/表格/折叠区/胶囊标签统一风格，窄屏自适应。
-- **既有功能全部保留**：运行日志列表与筛选、日志详情、按固件/机型统计、访问来源地图
-  （天地图/OSM 切换）、国家地区分布、公告管理（直接改 `announcements.json`，App 免发版）、
-  问题反馈、异常行为审计。
-- **讨论区管理（新增 `#forum` 段）**：
-  - 概览：主题数 / 发言数 / 今日新增 / 已隐藏 / 封禁数
-  - 筛选：按标题或安装标识搜索，按 全部/正常/已隐藏/已锁定/已置顶 过滤，分页
-  - 主题操作：置顶、锁定、隐藏、删除（连带回复）
-  - 逐楼审核：进入某主题看全部楼层（含已隐藏），可隐藏/恢复/删除单楼，或直接封禁该标识
-  - 封禁名单：查看与解除；手动封禁会同时写一条 `abuse_events`
-  - **用户管理（`#users` 折叠区）**：账号列表（搜索用户名、按 全部/封禁/管理员 过滤）、
-    封禁与解封（附理由）、设为管理员/降为普通用户、**强制下线**（递增 `token_version`）、
-    删除账号（其主题与回复保留为匿名，讨论记录不丢）
-- 审核动作全部 POST + PRG，操作结果以提示条呈现在 `#forum` 顶部。
+- **Design system**: a set of CSS tokens (dark by default, switches to light based on system preference), sticky top bar + sticky section navigation
+  (highlights the current section while scrolling), consistent styles for cards/tables/collapsible sections/pill labels, responsive on narrow screens.
+- **All existing features retained**: run-log list and filters, log details, firmware/model statistics, visitor-source map
+  (switch between Tianditu/OSM), country/region distribution, announcement management (directly edits `announcements.json`, no App release needed),
+  feedback, and suspicious-activity audits.
+- **Forum management (new `#forum` section)**:
+  - Overview: thread count / post count / added today / hidden / bans
+  - Filters: search by title or install ID; filter by All/Normal/Hidden/Locked/Pinned; pagination
+  - Thread actions: pin, lock, hide, delete (including replies)
+  - Per-post moderation: view all posts in a thread (including hidden ones); hide/restore/delete individual posts or ban the associated ID
+  - Ban list: view and unban; manual bans also write an `abuse_events` entry
+  - **User management (`#users` collapsible section)**: account list (search by username; filter by All/Banned/Admin),
+    ban/unban (with reason), promote to admin/demote to regular user, **force logout** (increment `token_version`),
+    delete account (its threads and replies remain anonymous; discussion history is preserved)
+- All moderation actions use POST + PRG; results appear in a notice at the top of `#forum`.
 
 ---
 
-## 5. 自部署清单
+## 5. Self-hosting checklist
 
 ```
 rms24_api/
-├── forum_gate.php      # 口令闸门（接口）
-├── forum.php           # 讨论区页面
-├── forum_db.php        # 数据层与建表
-├── forum_secret.php    # 口令哈希 + hmac_key（600，勿入库）
-├── db_secret.php       # 数据库凭据（600，勿入库）
-├── announce.php        # 公告接口
-├── announcements.json  # 公告内容（后台可改）
-└── admin.php           # 管理台（本仓库不含：内含数据库凭据与管理令牌）
+├── forum_gate.php      # Password gate (API)
+├── forum.php           # Forum page
+├── forum_db.php        # Data layer and table creation
+├── forum_secret.php    # Password hash + hmac_key (600; do not check in)
+├── db_secret.php       # Database credentials (600; do not check in)
+├── announce.php        # Announcement API
+├── announcements.json  # Announcement content (editable in admin panel)
+└── admin.php           # Admin panel (not included in this repository; contains database credentials and admin token)
 ```
 
-App 侧无需任何改动：`Forum.kt` 只调用 `forum_gate.php` 并打开返回的 URL，
-换论坛引擎/版式都不影响客户端。
+No changes are needed in the App: `Forum.kt` only calls `forum_gate.php` and opens the returned URL,
+so changing the forum engine/layout does not affect the client.

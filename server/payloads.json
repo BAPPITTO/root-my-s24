@@ -7,7 +7,7 @@
       "builds": [
         "*DZH3"
       ],
-      "note": "KSU 3.3.0（32601）· 内嵌内核模块已核对为 android14-6.1_kernelsu-dzh3-DZH3npt.ko，vermagic 与真机 6.1.145-android14-11-3254743-abS9280ZCS6DZH3 逐字节一致；真机验证中，异常可切回 3.2.5",
+      "note": "KSU 3.3.0 (32601): the bundled kernel module was verified as android14-6.1_kernelsu-dzh3-DZH3npt.ko; its vermagic exactly matches the real device's 6.1.145-android14-11-3254743-abS9280ZCS6DZH3. Verified on a real device; switch back to 3.2.5 if issues occur.",
       "ksu": [
         {
           "asset": "ksud-dzh3-32601",
@@ -109,7 +109,7 @@
           "state": "stable"
         }
       ],
-      "note": "6.6 内核线的 KSU 驱动（版本常量 30001 + 3.2.5）"
+      "note": "KSU driver for the 6.6 kernel line (version constant 30001 + 3.2.5)"
     },
     "DZE2": {
       "builds": [
@@ -129,7 +129,7 @@
       "builds": [
         "*DZI1"
       ],
-      "note": "SM-S9210 国行 DZI1（e1q）：真机验证 exploit attempt=1/24 成功。KSU 3.3.0（32601）用 APK 内置资产 ksud-dzh3-32601 实测可用（模块 vermagic 由 ksud 运行时改写，故 DZH3 那份模块在 DZI1 直接可用）；配套管理器需装官方 KernelSU v3.3.0 (32601)，否则显示版本不匹配。异常可在界面切回 3.2.5（ksud-selected）。",
+      "note": "SM-S9210 mainland China DZI1 (e1q): verified on a real device; exploit attempt 1/24 succeeded. KSU 3.3.0 (32601) works with the APK-bundled ksud-dzh3-32601 asset (ksud rewrites the module vermagic at runtime, so the DZH3 module works directly on DZI1). Install the official KernelSU v3.3.0 (32601) manager to avoid a version mismatch. Switch back to 3.2.5 (ksud-selected) in the UI if issues occur.",
       "ksu": [
         {
           "asset": "ksud-dzh3-32601",
@@ -157,7 +157,7 @@
         "*41NKOO4DZE1",
         "*41NLUC4DZE1"
       ],
-      "note": "韩版 Z Flip6（b6q）专属内核模块，vermagic 与真机 6.1.145-android14-11-33418572-abF741NKSS4DZE1 逐字节一致；配套官方 KernelSU v3.3.0 (32601)，本机型无 3.2.5 回退；beta.191 韩版真机验证通过（issue #16）",
+      "note": "Dedicated kernel module for the Korean Z Flip6 (b6q); vermagic exactly matches the real device's 6.1.145-android14-11-33418572-abF741NKSS4DZE1. Requires the official KernelSU v3.3.0 (32601); no 3.2.5 fallback is available for this model. Verified on a Korean device with beta.191 (issue #16).",
       "ksu": [
         {
           "asset": "ksud-f741n-32601",
@@ -176,7 +176,7 @@
       "builds": [
         "*S928BXXU6EZIF"
       ],
-      "note": "欧版 S24 Ultra（e3q）专属内核模块，vermagic 与真机 6.1.162-android14-11-34343818-abS928BXXU6EZIF 逐字节一致；配套官方 KernelSU v3.3.0 (32601)，本机型无 3.2.5 回退；待真机验证",
+      "note": "Dedicated kernel module for the European S24 Ultra (e3q); vermagic exactly matches the real device's 6.1.162-android14-11-34343818-abS928BXXU6EZIF. Requires the official KernelSU v3.3.0 (32601); no 3.2.5 fallback is available for this model. Real-device verification is pending.",
       "ksu": [
         {
           "asset": "ksud-ezif-32601",
@@ -192,7 +192,7 @@
     },
     "W9023AIZF1": {
       "tested": false,
-      "note": "心系天下 W23（SM-W9023N，Android 12 / 5.10.236）独立定标，待真机验证",
+      "note": "Independently calibrated for the W23 (SM-W9023N, Android 12 / 5.10.236); real-device verification is pending.",
       "ksu": [
         {
           "asset": "ksud-android12-5.10",

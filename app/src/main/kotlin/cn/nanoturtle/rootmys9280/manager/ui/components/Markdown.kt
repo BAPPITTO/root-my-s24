@@ -34,19 +34,22 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 
 /**
- * 一个很小的 Markdown 渲染器 —— 只覆盖项目里实际用到的语法。
+ * A small Markdown renderer supporting only the syntax used in this project.
  *
- * 为什么不引第三方库：`privacy.md` 这类文档只用到标题、列表、表格、引用和行内样式，
- * 引入 compose-markdown 之类的依赖会多出一串传递依赖，还得自己处理 16 种语言的排版；
- * 这里 200 行就能稳定渲染，出了问题也好改。
+ * Why not use a third-party library: documents such as `privacy.md` need only headings, lists,
+ * tables, block quotes, and inline styles. A dependency such as compose-markdown would bring
+ * many transitive dependencies and require custom handling for layout across 16 languages;
+ * this 200-line renderer is stable and easy to modify.
  *
- * 支持：
- * - 标题 `#` ~ `###`（更深的按 `###` 处理）
- * - 段落 / 无序列表 `- ` / 有序列表 `1. ` / 引用 `> ` / 分割线 `---` / 围栏代码
- * - 表格（`| a | b |` + 分隔行）
- * - 行内：`**粗体**`、`*斜体*`、`` `代码` ``、`[文字](链接)`
+ * Supported syntax:
+ * - Headings `#` to `###` (deeper headings are treated as `###`)
+ * - Paragraphs / unordered lists `- ` / ordered lists `1. ` / block quotes `> ` /
+ *   horizontal rules `---` / fenced code
+ * - Tables (`| a | b |` + separator row)
+ * - Inline: `**bold**`, `*italic*`, `` `code` ``, `[text](link)`
  *
- * 链接点击通过 [MarkdownBlock.onLink] 交给调用方（App 内打开 WebView 或跳浏览器）。
+ * Link clicks are passed to the caller through [MarkdownBlock.onLink] (open in the app's
+ * WebView or an external browser).
  */
 sealed interface MarkdownBlock {
     data class Heading(val level: Int, val text: String) : MarkdownBlock
@@ -65,7 +68,7 @@ private val numberedRe = Regex("^\\d+[.)]\\s+(.*)$")
 private val tableSepRe = Regex("^\\|?\\s*:?-{3,}:?\\s*(\\|\\s*:?-{3,}:?\\s*)*\\|?$")
 private val hrRe = Regex("^(-{3,}|\\*{3,}|_{3,})$")
 
-/** 把 Markdown 文本解析成块列表。 */
+/** Parse Markdown text into a list of blocks. */
 fun parseMarkdown(source: String): List<MarkdownBlock> {
     val lines = source.replace("\r\n", "\n").replace('\r', '\n').split('\n')
     val out = mutableListOf<MarkdownBlock>()
@@ -82,7 +85,7 @@ fun parseMarkdown(source: String): List<MarkdownBlock> {
         val line = lines[i]
         val trimmed = line.trim()
 
-        // 围栏代码块
+        // Fenced code block.
         if (trimmed.startsWith("```")) {
             flushParagraph(paragraph)
             val code = mutableListOf<String>()
@@ -91,12 +94,12 @@ fun parseMarkdown(source: String): List<MarkdownBlock> {
                 code += lines[i]
                 i++
             }
-            i++ // 跳过结束围栏
+            i++ // Skip the closing fence.
             out += MarkdownBlock.Code(code.joinToString("\n"))
             continue
         }
 
-        // 表格：当前行含 |，下一行是分隔行
+        // Table: current line contains | and the next line is a separator.
         if (trimmed.startsWith("|") && i + 1 < lines.size && tableSepRe.matches(lines[i + 1].trim())) {
             flushParagraph(paragraph)
             val header = splitTableRow(trimmed)
@@ -166,11 +169,11 @@ fun parseMarkdown(source: String): List<MarkdownBlock> {
 private fun splitTableRow(line: String): List<String> =
     line.trim().removePrefix("|").removeSuffix("|").split("|").map { it.trim() }
 
-// ---- 行内样式 ----
+// ---- Inline styles ----
 
 private data class InlineSpan(val start: Int, val end: Int, val url: String)
 
-/** 生成带行内样式的 AnnotatedString，并返回链接区间。 */
+/** Create an AnnotatedString with inline styling and return its link ranges. */
 private fun buildInlineText(
     text: String,
     linkColor: Color,
@@ -243,7 +246,7 @@ private fun buildInlineText(
     return builder.toAnnotatedString() to spans
 }
 
-/** 行内富文本：可点击链接，其余就是普通 Text。 */
+/** Inline rich text: clickable links, with all other content rendered as regular Text. */
 @Composable
 fun InlineMarkdownText(
     text: String,
@@ -273,7 +276,7 @@ fun InlineMarkdownText(
     )
 }
 
-/** 渲染一个块列表（放在 LazyColumn 里用 [item] 逐个调用）。 */
+/** Render a list of blocks (call [item] for each one inside LazyColumn). */
 @Composable
 fun MarkdownBlockView(block: MarkdownBlock, onLink: (String) -> Unit, modifier: Modifier = Modifier) {
     when (block) {
